@@ -29,7 +29,8 @@ class NablaClient:
 
     _FRIENDLY_ERRORS: dict[str, str] = {
         "NOTE_GENERATION_TRANSCRIPT_TOO_SHORT": (
-            "The transcript is too short to generate a note. Please record a longer conversation and try again."
+            "The transcript is too short to generate a note. Please record a longer conversation "
+            "and try again, or switch to manual generation."
         ),
     }
 

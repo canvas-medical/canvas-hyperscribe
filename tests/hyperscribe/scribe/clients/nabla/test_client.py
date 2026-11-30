@@ -62,7 +62,11 @@ def test_generate_note_transcript_too_short():
     }
     response.raise_for_status.side_effect = requests.HTTPError(response=response)
     with patch.object(client._session, "post", return_value=response):
-        with pytest.raises(ScribeNoteGenerationError, match="too short to generate a note"):
+        with pytest.raises(
+            ScribeNoteGenerationError,
+            match="The transcript is too short to generate a note. Please record a longer conversation "
+            "and try again, or switch to manual generation.",
+        ):
             client.generate_note({})
 
 
