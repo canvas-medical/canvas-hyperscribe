@@ -1117,7 +1117,6 @@ select.history-form-input {
   padding: 12px 48px;
 }
 .insert-btn.confirm:hover { background: #b91c1c; }
-}
 
 .insert-success {
   text-align: center;
