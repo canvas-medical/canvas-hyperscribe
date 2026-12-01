@@ -1797,6 +1797,19 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     }
   }, [recording, canEdit]);
 
+  const handleRecordAgain = useCallback(async () => {
+    if (!canEdit) return;
+    logEvent('RECORD_AGAIN');
+    setError(null);
+    setTranscriptCollapsed(false);
+    await recording.resetRecording();
+    const ok = await recording.startRecording();
+    if (!ok) {
+      logEvent('START_AI_FAILED');
+      setMode(null);
+    }
+  }, [recording, canEdit]);
+
   const handleStartManual = useCallback(() => {
     if (!canEdit) return;
     logEvent('START_MANUAL');
@@ -3895,6 +3908,9 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
           <p class="summary-banner-description">Recording complete. Generate a structured summary from your transcript.</p>
           <button class="generate-btn" onClick=${handleGenerate} disabled=${!canEdit}>Generate Summary</button>
           ${error && html`
+            <button class="start-ai-btn" data-action="record-again" onClick=${handleRecordAgain} disabled=${!canEdit}>
+              Record again
+            </button>
             <button class="start-manual-btn" data-action="switch-to-manual" onClick=${() => { setError(null); handleStartManual(); }} disabled=${!canEdit || !selectedTemplate}>
               Switch to manual
             </button>

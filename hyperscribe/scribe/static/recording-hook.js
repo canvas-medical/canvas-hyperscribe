@@ -488,6 +488,24 @@ export function useRecording(noteId, initialTranscript, { mode = 'conversation' 
     }
   }, [noteId]);
 
+  // Back to "never recorded" after a finished session, so the provider can record
+  // again when Generate fails. Overwrites the saved transcript with an empty,
+  // unfinished one. The connection code is untouched: the next startRecording()
+  // opens a session exactly like the first one did.
+  const resetRecording = useCallback(async () => {
+    entriesRef.current = [];
+    setEntries([]);
+    setFinalized(false);
+    setStatus('idle');
+    setError(null);
+    setFinishTruncated(false);
+    setAwaitingTranscription(false);
+    setCatchUpSeconds(0);
+    sessionOffsetMsRef.current = 0;
+    recordingStartedAtMsRef.current = 0;
+    await saveTranscriptToCache();
+  }, [saveTranscriptToCache]);
+
   const startRecording = useCallback(async () => {
     setError(null);
     if (window.parent.__startReplayRecording) {
@@ -754,6 +772,6 @@ export function useRecording(noteId, initialTranscript, { mode = 'conversation' 
 
   return {
     status, entries, error, finalized, lastSaved, audioLevel, silenceWarning, micBlocked, micPrompting, connectionLost, catchUpSeconds, finishTruncated, awaitingTranscription, showLiveCatchUp,
-    startRecording, pauseRecording, resumeRecording, finishRecording, retryMicPermission, finalizeWithGap,
+    startRecording, pauseRecording, resumeRecording, finishRecording, retryMicPermission, finalizeWithGap, resetRecording,
   };
 }

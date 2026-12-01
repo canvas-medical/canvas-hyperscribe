@@ -7933,3 +7933,32 @@ def test_recommend_commands_labs_on_when_secret_set(
     view.post_recommend_commands()
 
     assert mock_recommend.call_args.kwargs["labs_enabled"] is True
+
+
+def test_summary_js_offers_record_again_and_manual_when_generate_fails() -> None:
+    """A failed Generate must leave the provider a way out: record again (reset the
+    finished recording and start a new one) or switch to manual.
+
+    Structural-static pin, like the other summary.js pins in this module.
+    """
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parents[4] / "hyperscribe" / "scribe" / "static"
+    summary_src = (static / "summary.js").read_text()
+    hook_src = (static / "recording-hook.js").read_text()
+
+    start = summary_src.index('<div class="summary-generate-banner">')
+    banner = summary_src[start : summary_src.index("</div>", start)]
+    assert "${error && html`" in banner
+    assert 'data-action="record-again" onClick=${handleRecordAgain}' in banner
+    assert 'data-action="switch-to-manual"' in banner
+    assert "setError(null); handleStartManual();" in banner
+
+    handler = summary_src[summary_src.index("const handleRecordAgain") : summary_src.index("const handleStartManual")]
+    assert handler.index("recording.resetRecording()") < handler.index("recording.startRecording()")
+
+    reset = hook_src[hook_src.index("const resetRecording") : hook_src.index("const startRecording")]
+    assert "setFinalized(false)" in reset
+    assert "entriesRef.current = []" in reset
+    assert "saveTranscriptToCache()" in reset
+    assert "resetRecording," in hook_src[hook_src.rindex("return {") :]
