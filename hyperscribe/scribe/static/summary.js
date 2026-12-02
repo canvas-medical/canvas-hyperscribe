@@ -15,6 +15,7 @@ import { FinishRecordingButton } from '/plugin-io/api/hyperscribe/scribe/static/
 import { canSignCharges, MAX_POINTERS, MAX_MODIFIERS } from '/plugin-io/api/hyperscribe/scribe/static/charge-matrix.js';
 import { unsavedEditsMessage, findOpenEditors, sectionTitleFor, scrollToEditor } from '/plugin-io/api/hyperscribe/scribe/static/utils/unsaved-edits.js';
 import { deriveDiagnoseAccepted } from '/plugin-io/api/hyperscribe/scribe/static/utils/diagnose-accepted.js';
+import { fetchWithRetry } from '/plugin-io/api/hyperscribe/scribe/static/utils/fetch-retry.js';
 
 const html = htm.bind(h);
 
@@ -1554,7 +1555,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     }
 
     try {
-      const res = await fetch(`${API_BASE}/generate-summary`, {
+      const res = await fetchWithRetry(`${API_BASE}/generate-summary`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1571,7 +1572,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
             gender: patientGender || '',
           },
         }),
-      });
+      }, { onRetry: (attempt, err) => logEvent('GENERATE_RETRY', { attempt, error: err.message }) });
       const data = await res.json();
       if (data.error) {
         setError(data.error);
