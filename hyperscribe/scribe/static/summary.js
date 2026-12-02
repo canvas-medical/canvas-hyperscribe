@@ -265,9 +265,14 @@ function VerificationSummary({ result }) {
   // empty so this equals verified+failed; the guard matters only if a phantom
   // ever slips past the attempted-set construction upstream.
   const total = result.verified.length + result.failed.length;
+  // Saved but wiped from the note body by a later note save: the note opens blank,
+  // and only support can restore it.
+  const missingFromNote = result.failed.length > 0 && result.failed.every(f => f.reason === 'not_in_body');
   const headline = result.ok
     ? `All ${result.verified.length} command(s) inserted successfully`
-    : `${result.failed.length} of ${total} command(s) failed to insert`;
+    : missingFromNote
+      ? `${result.failed.length} of ${total} command(s) are missing from the note. Please contact support.`
+      : `${result.failed.length} of ${total} command(s) failed to insert`;
   return html`
     <div class="verification-banner ${result.ok ? 'verification-ok' : 'verification-error'}">
       <div class="verification-headline" onClick=${() => setExpanded(prev => !prev)}>
