@@ -25,14 +25,17 @@ export function mergeGeneratedCommands(existing, generated) {
   const fresh = generated || [];
   const generatedTypes = new Set(fresh.map(c => c.command_type));
 
-  // Provider-added cards always survive, whatever generation returned.
-  const adHoc = previous.filter(c => AD_HOC_SECTION_KEYS.has(c.section_key));
+  // Provider-added cards always survive, whatever generation returned. Most live in an
+  // ad-hoc section; the rest (e.g. a Wrap Up plan typed while the note was generating)
+  // carry `_provider_added` because they share a section with generated cards.
+  const adHoc = previous.filter(c => AD_HOC_SECTION_KEYS.has(c.section_key) || c._provider_added);
 
   // Template-inserted cards survive only where generation did not produce that command
   // type itself, otherwise the two would both render.
   const templateKeep = previous.filter(c =>
     c._template_inserted
     && !AD_HOC_SECTION_KEYS.has(c.section_key)
+    && !c._provider_added
     && !generatedTypes.has(c.command_type)
   );
 

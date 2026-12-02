@@ -2154,6 +2154,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       selected: true,
       section_key: 'appointments',
       already_documented: false,
+      _provider_added: true,
     }]);
   }, [canEdit]);
 
