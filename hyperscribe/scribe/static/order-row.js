@@ -737,7 +737,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
   };
 
   const handleLabTestSelect = (test) => {
-    setSelectedTests([...selectedTests, test]);
+    if (!selectedTests.some(t => t.order_code === test.order_code)) setSelectedTests([...selectedTests, test]);
     setLabTestQuery('');
     setLabTestResults([]);
     if (labTestInputRef.current) labTestInputRef.current.focus({ preventScroll: true });

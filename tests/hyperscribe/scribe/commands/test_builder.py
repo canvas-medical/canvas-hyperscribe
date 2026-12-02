@@ -2519,3 +2519,33 @@ def test_prefill_diagnose_backgrounds_silent_on_note_does_not_exist() -> None:
         prefill_diagnose_backgrounds(proposals, valid_uuid)
     mock_carry.assert_not_called()
     assert proposals[0]["data"]["background"] is None
+
+
+def test_build_effects_originate_failure_is_a_build_error_not_a_crash() -> None:
+    """Originate validates against the database (e.g. lab tests); its failure must fail
+    that command alone with a build error, not abort the whole insert."""
+    proposals: list[dict[str, Any]] = [
+        {"command_type": "lab_order", "data": {"tests_order_codes": ["CBC"]}, "display": "Labs"},
+        {"command_type": "rfv", "data": {"comment": "Headache"}, "display": "Headache"},
+    ]
+
+    class _Lab(BaseModel):
+        tests_order_codes: list[str] = Field(max_length=0)
+
+    with (
+        patch("hyperscribe.scribe.commands.lab_order.LabOrderCommand") as mock_lab,
+        patch("hyperscribe.scribe.commands.rfv.ReasonForVisitCommand") as mock_rfv,
+    ):
+        mock_lab.return_value.originate.side_effect = lambda: _Lab(tests_order_codes=["CBC"])
+        rfv = MagicMock()
+        rfv.originate.return_value = "rfv_originate"
+        rfv.commit.return_value = "rfv_commit"
+        rfv.command_uuid = "rfv-uuid"
+        mock_rfv.return_value = rfv
+        effects, _, attempted, build_errors = build_effects(proposals, "note-uuid")
+
+    assert effects == ["rfv_originate", "rfv_commit"]
+    assert [a["command_type"] for a in attempted] == ["rfv"]
+    assert len(build_errors) == 1
+    assert build_errors[0]["command_type"] == "lab_order"
+    assert build_errors[0]["errors"]
