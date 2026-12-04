@@ -45,6 +45,7 @@ from hyperscribe.scribe.command_buttons import command_button_hiding_enabled, co
 
 import hyperscribe.scribe.clients.nabla  # noqa: F401 — register backends
 from hyperscribe.scribe.clients.nabla.backend import NablaBackend
+from hyperscribe.scribe.clients.nabla.client import NablaClient
 from hyperscribe.scribe.backend import (
     ClinicalNote,
     CodingEntry,
@@ -1267,6 +1268,9 @@ def _note_provider_id(note_uuid: str | None) -> str | None:
     return str(provider_id) if provider_id is not None else None
 
 
+NO_TRANSCRIPT_ERROR = "No conversation was captured in this recording. You can record again, or switch to manual."
+
+
 class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
     """Scribe session management API."""
 
@@ -1671,7 +1675,8 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                 transcript_data = {"items": transcript_items}
 
         if not transcript_items:
-            return [JSONResponse({"error": "No transcript available"}, status_code=HTTPStatus.BAD_REQUEST)]
+            # "retry": False — generating again from the same transcript can't succeed.
+            return [JSONResponse({"error": NO_TRANSCRIPT_ERROR, "retry": False}, status_code=HTTPStatus.BAD_REQUEST)]
 
         is_finalized = (loaded_data or {}).get("finalized", False) if not data.get("transcript") else True
         if not is_finalized:
@@ -1694,7 +1699,10 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                 visit_template_name=visit_template_name,
             )
         except ScribeError as exc:
-            return [JSONResponse({"error": str(exc)}, status_code=HTTPStatus.INTERNAL_SERVER_ERROR)]
+            # A friendly Nabla error (e.g. transcript too short) is about the transcript
+            # itself, so generating again from it can't succeed.
+            retry = str(exc) not in NablaClient._FRIENDLY_ERRORS.values()
+            return [JSONResponse({"error": str(exc), "retry": retry}, status_code=HTTPStatus.INTERNAL_SERVER_ERROR)]
 
         raw_response = getattr(backend, "_last_raw_note_response", None)
         note_dict: dict[str, Any] = {
@@ -2055,7 +2063,7 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                 transcript_data = {"items": transcript_items}
 
         if not transcript_items:
-            return [JSONResponse({"error": "No transcript available"}, status_code=HTTPStatus.BAD_REQUEST)]
+            return [JSONResponse({"error": NO_TRANSCRIPT_ERROR}, status_code=HTTPStatus.BAD_REQUEST)]
 
         # Only allow generation from finalized transcripts.
         is_finalized = (loaded_data or {}).get("finalized", False) if not data.get("transcript") else True

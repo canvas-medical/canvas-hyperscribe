@@ -1,3 +1,4 @@
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -64,8 +65,10 @@ def test_generate_note_transcript_too_short():
     with patch.object(client._session, "post", return_value=response):
         with pytest.raises(
             ScribeNoteGenerationError,
-            match="The transcript is too short to generate a note. Please record a longer conversation "
-            "and try again, or switch to manual generation.",
+            match=re.escape(
+                "The recording is too short to generate a note. You can record again or switch to manual. "
+                "Recording again starts over, so what was recorded so far won't be used."
+            ),
         ):
             client.generate_note({})
 
