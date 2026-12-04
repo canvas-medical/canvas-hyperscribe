@@ -629,6 +629,8 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   const [unmatchedConditions, setUnmatchedConditions] = useState(initSummary?.unmatched_conditions ?? []);
   const [diagnosisSuggestions, setDiagnosisSuggestions] = useState(initSummary?.diagnosis_suggestions ?? {});
   const [progress, setProgress] = useState({ step: -1, total: 0, label: '' });
+  // False after an empty or too-short recording: Generate Summary would only fail again.
+  const [generateRetryable, setGenerateRetryable] = useState(true);
   const [verificationResult, setVerificationResult] = useState(null);
   // Run-once latch for the load-time auto-verify below. It used to lean on
   // `verificationResult` being non-null, but that only worked because a clean
@@ -1506,6 +1508,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     logEvent('GENERATE_START');
     setGenerating(true);
     setError(null);
+    setGenerateRetryable(true);
 
     // Fired alongside generation rather than awaited before or after it. The note is
     // never held up by a questionnaire, and both read the same finalized transcript.
@@ -1575,6 +1578,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       const data = await res.json();
       if (data.error) {
         setError(data.error);
+        setGenerateRetryable(data.retry !== false);
         logEvent('GENERATE_ERROR', { error: data.error });
       } else {
         // Merge against the LIVE command list, not the snapshot taken when Generate was
@@ -3646,7 +3650,8 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   // during the speaker-attribution wait + LLM run rather than a long stretch
   // of dead "Finalizing..." text followed by a separate progress bar.
   const isFinalizing = recording.status === 'finishing';
-  const isInGenerationPipeline = generating || (recording.finalized && mode === 'ai' && !noteData);
+  // A failed Generate leaves no note: show the error and its ways out, not the progress bar.
+  const isInGenerationPipeline = generating || (recording.finalized && mode === 'ai' && !noteData && !error);
   const showProgressBanner = isFinalizing || isInGenerationPipeline;
   let progressIndex = 0;
   let progressLabel = FINALIZE_LABEL;
@@ -3906,7 +3911,9 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       ${authorEditable && !noteData && !generating && recording.finalized && mode === 'ai' && html`
         <div class="summary-generate-banner">
           <p class="summary-banner-description">Recording complete. Generate a structured summary from your transcript.</p>
-          <button class="generate-btn" onClick=${handleGenerate} disabled=${!canEdit}>Generate Summary</button>
+          ${(!error || generateRetryable) && html`
+            <button class="generate-btn" data-action="generate-summary" onClick=${handleGenerate} disabled=${!canEdit}>Generate Summary</button>
+          `}
           ${error && html`
             <button class="start-ai-btn" data-action="record-again" onClick=${handleRecordAgain} disabled=${!canEdit}>
               Record again

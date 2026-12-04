@@ -11,7 +11,9 @@ from django.db.models import QuerySet
 from canvas_sdk.effects.simple_api import JSONResponse
 from canvas_sdk.handlers.simple_api import SimpleAPI, StaffSessionAuthMixin
 
+from hyperscribe.scribe.clients.nabla.client import NablaClient
 from hyperscribe.scribe.api.session_view import (
+    NO_TRANSCRIPT_ERROR,
     SUMMARY_STEPS,
     ScribeSessionView,
     _PROGRESS_CACHE_KEY_PREFIX,
@@ -1135,7 +1137,7 @@ def test_generate_note_no_transcript_no_cache(
     result = view.post_generate_note()
 
     assert result[0].status_code == HTTPStatus.BAD_REQUEST
-    assert "No transcript" in json.loads(result[0].content)["error"]
+    assert json.loads(result[0].content)["error"] == NO_TRANSCRIPT_ERROR
 
 
 @patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
@@ -6262,7 +6264,7 @@ def test_generate_summary_no_transcript(
     result = view.post_generate_summary()
 
     assert result[0].status_code == HTTPStatus.BAD_REQUEST
-    assert "No transcript" in json.loads(result[0].content)["error"]
+    assert json.loads(result[0].content) == {"error": NO_TRANSCRIPT_ERROR, "retry": False}
 
 
 def test_generate_summary_invalid_json() -> None:
@@ -6299,6 +6301,30 @@ def test_generate_summary_backend_error(
 
     assert result[0].status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert "Note generation failed" in json.loads(result[0].content)["error"]
+    assert json.loads(result[0].content)["retry"] is True
+
+
+@patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
+@patch("hyperscribe.scribe.api.session_view.Note")
+@patch("hyperscribe.scribe.api.session_view.get_cache")
+@patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
+def test_generate_summary_too_short_is_not_retryable(
+    get_backend: MagicMock, mock_get_cache: MagicMock, mock_note: MagicMock, mock_transcript: MagicMock
+) -> None:
+    mock_get_cache.return_value = _mock_cache()
+    mock_note.objects.values_list.return_value.get.return_value = 42
+    mock_transcript.objects.filter.return_value.values.return_value.first.return_value = {
+        "items": [{"text": "hi", "speaker": "patient"}],
+        "finalized": True,
+    }
+    too_short = NablaClient._FRIENDLY_ERRORS["NOTE_GENERATION_TRANSCRIPT_TOO_SHORT"]
+    get_backend.return_value.generate_note.side_effect = ScribeError(too_short)
+
+    view = _helper_instance()
+    view.request = SimpleNamespace(body=json.dumps({"note_id": "42"}))
+    result = view.post_generate_summary()
+
+    assert json.loads(result[0].content) == {"error": too_short, "retry": False}
 
 
 @patch("hyperscribe.scribe.api.session_view.resolve_zip_codes", return_value=[])
