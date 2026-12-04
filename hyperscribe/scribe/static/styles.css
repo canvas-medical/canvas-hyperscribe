@@ -2424,3 +2424,6 @@ select.history-form-input {
     color: #b45309; font-style: italic; margin-left: 4px;
 }
 .rec-aoe-summary .rec-warning-pill { display: inline-block; margin-top: 4px; }
+
+.save-status { font-size: 11px; color: #9ca3af; line-height: 1.4; margin-top: 6px; text-align: right; }
+.save-status--error { color: #dc2626; }

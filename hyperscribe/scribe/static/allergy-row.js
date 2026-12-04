@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -20,10 +21,7 @@ function useDebounce(fn, delay) {
 
 export function AllergyRow({ command, commandIndex, onEdit, onDelete, readOnly, onEditingChange }) {
   const [editing, setEditing] = useState(!command.display);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const createdEmpty = useRef(!command.display);
   const [query, setQuery] = useState(command.data.allergy_text || '');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -109,31 +107,35 @@ export function AllergyRow({ command, commandIndex, onEdit, onDelete, readOnly, 
       severity: severity || null,
     };
     onEdit(commandIndex, newData);
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    if (!command.display) {
+  const valid = reaction.length <= 512;
+  const { flush, dirty } = useAutosave(
+    [selectedDisplay, selectedConceptId, selectedConceptIdType, reaction, severity],
+    handleSave, { active: editing && !readOnly, valid },
+  );
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending. A row added and left empty goes away.
+  const close = () => {
+    if (createdEmpty.current && !selectedDisplay.trim()) {
       onDelete(commandIndex);
       return;
     }
-    setQuery(command.data.allergy_text || '');
-    setSelectedConceptId(command.data.concept_id || null);
-    setSelectedConceptIdType(command.data.concept_id_type || null);
-    setSelectedDisplay(command.data.allergy_text || '');
-    setReaction(command.data.reaction || '');
-    setSeverity(command.data.severity || '');
+    if (!valid) return;
+    flush();
     setResults([]);
     setEditing(false);
   };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleSave();
-    }
-    if (e.key === 'Escape') {
-      handleCancel();
+      close();
     }
   };
 
@@ -214,10 +216,7 @@ export function AllergyRow({ command, commandIndex, onEdit, onDelete, readOnly, 
               `)}
             </div>
           </div>
-          <div class="questionnaire-form-actions">
-            <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-            <button type="button" class="form-btn form-btn-save" disabled=${reaction.length > 512} onClick=${handleSave}>Save</button>
-          </div>
+          <${SaveStatus} dirty=${dirty} valid=${valid} />
         </div>
       </div>
     `;

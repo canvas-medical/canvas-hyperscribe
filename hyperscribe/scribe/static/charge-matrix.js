@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -65,21 +66,19 @@ export function ModifierPicker({ selected, onToggle, onClose }) {
 }
 
 // Free-text comment editor for a charge — the saved text lands as the perform
-// command's `notes`. Soft cap (warns past MAX_COMMENT, never blocks). Save with
-// empty text clears the comment (handled by the caller).
-export function CommentEditor({ value, onSave, onCancel }) {
+// command's `notes`. Soft cap (warns past MAX_COMMENT, never blocks). Saves as the
+// provider types and when the popover closes; empty text clears the comment (caller).
+export function CommentEditor({ value, onSave }) {
   const [text, setText] = useState(value || '');
   const over = text.length > MAX_COMMENT;
+  const { dirty } = useAutosave(text.trim(), onSave, { active: true });
   return html`
     <div class="cm-popover cm-popover-comment" role="dialog">
       <textarea class="cm-comment-ta" autofocus placeholder="Add a comment for this charge…"
         value=${text} onInput=${e => setText(e.target.value)}></textarea>
       <div class="cm-comment-foot">
         <span class="cm-comment-count${over ? ' over' : ''}">${text.length} / ${MAX_COMMENT}</span>
-        <div class="cm-comment-actions">
-          <button class="cm-comment-btn cm-comment-btn-ghost" onClick=${onCancel}>Cancel</button>
-          <button class="cm-comment-btn cm-comment-btn-primary" onClick=${() => onSave(text.trim())}>Save</button>
-        </div>
+        <${SaveStatus} dirty=${dirty} />
       </div>
     </div>`;
 }
@@ -246,9 +245,7 @@ export function ChargeMatrix({
             onSave=${text => {
               if (text) onSetComment(charge.command_uuid, text);
               else onClearComment(charge.command_uuid);
-              setPopover(null);
-            }}
-            onCancel=${() => setPopover(null)} />` : null}
+            }} />` : null}
         ${cmtRead ? html`
           <div class="cm-popover cm-popover-comment" role="dialog">
             <div class="cm-comment-read">${comment}</div>

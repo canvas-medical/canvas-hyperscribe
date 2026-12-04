@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
-import { useState, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
+import { useState, useEffect, useRef } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import { computeBmi } from './bmi.js';
 
 const html = htm.bind(h);
@@ -101,10 +102,7 @@ function validateField(key, value) {
 export function VitalsRow({ command, commandIndex, onEdit, readOnly, onEditingChange, questionnaireScores = [] }) {
   const hasData = Object.values(command.data || {}).some(v => v != null);
   const [editing, setEditing] = useState(!readOnly && !hasData);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const containerRef = useRef(null);
   const [draft, setDraft] = useState({ ...command.data });
   const [tempRaw, setTempRaw] = useState(command.data.body_temperature != null ? String(command.data.body_temperature) : '');
   const [bpSite, setBpSite] = useState(command.data.blood_pressure_position_and_site != null ? String(command.data.blood_pressure_position_and_site) : '');
@@ -130,16 +128,8 @@ export function VitalsRow({ command, commandIndex, onEdit, readOnly, onEditingCh
     setErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
   };
 
-  const handleSave = () => {
+  const fieldErrors = () => {
     const data = { ...draft };
-    if (tempRaw === '') {
-      delete data.body_temperature;
-    } else {
-      const val = parseFloat(tempRaw);
-      if (!isNaN(val)) data.body_temperature = val;
-    }
-
-    // Validate all fields.
     const newErrors = {};
     for (const f of VITALS_FIELDS) {
       const val = f.key === 'body_temperature' ? tempRaw : data[f.key];
@@ -152,11 +142,18 @@ export function VitalsRow({ command, commandIndex, onEdit, readOnly, onEditingCh
       }
     }
     if (note.length > 150) newErrors.note = 'Max 150 characters';
-    if (Object.keys(newErrors).length > 0) {
-      setErrors(newErrors);
-      return;
-    }
+    return newErrors;
+  };
+  const valid = Object.keys(fieldErrors()).length === 0;
 
+  const handleSave = () => {
+    const data = { ...draft };
+    if (tempRaw === '') {
+      delete data.body_temperature;
+    } else {
+      const val = parseFloat(tempRaw);
+      if (!isNaN(val)) data.body_temperature = val;
+    }
     delete data.blood_pressure_position_and_site;
     delete data.supplemental_oxygen;
     delete data.note;
@@ -164,26 +161,32 @@ export function VitalsRow({ command, commandIndex, onEdit, readOnly, onEditingCh
     if (supplementalOxygen !== '') data.supplemental_oxygen = supplementalOxygen;
     if (note.trim()) data.note = note.trim();
     onEdit(commandIndex, data);
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    setDraft({ ...command.data });
-    setErrors({});
-    setTempRaw(command.data.body_temperature != null ? String(command.data.body_temperature) : '');
-    setBpSite(command.data.blood_pressure_position_and_site != null ? String(command.data.blood_pressure_position_and_site) : '');
-    setSupplementalOxygen(command.data.supplemental_oxygen || '');
-    setNote(command.data.note || '');
+  const { flush, dirty } = useAutosave(
+    [draft, tempRaw, bpSite, supplementalOxygen, note],
+    handleSave, { active: editing && !readOnly, valid },
+  );
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending. Invalid values keep
+  // the editor open with the errors shown, so nothing typed is lost.
+  const close = () => {
+    if (!valid) {
+      setErrors(fieldErrors());
+      return;
+    }
+    flush();
     setEditing(false);
   };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') handleCancel();
-  };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   if (editing && !readOnly) {
     return html`
-      <div class="vitals-row editing" data-edit-key=${commandIndex} onKeyDown=${handleKeyDown}>
+      <div class="vitals-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
         <div class="vitals-edit-fields">
           ${VITALS_FIELDS.map(f => {
             if (f.pair) {
@@ -285,10 +288,7 @@ export function VitalsRow({ command, commandIndex, onEdit, readOnly, onEditingCh
             ${errors.note && html`<span class="vitals-error">${errors.note}</span>`}
           </div>
         </div>
-        <div class="command-row-actions">
-          <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-          <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-        </div>
+        <${SaveStatus} dirty=${dirty} valid=${valid} />
       </div>
     `;
   }

@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -26,10 +27,7 @@ function useDebounce(fn, delay) {
 
 export function MedicationRow({ command, commandIndex, onEdit, onDelete, readOnly, alertFacilityCommands = new Set(), onEditingChange }) {
   const [editing, setEditing] = useState(!command.display);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const createdEmpty = useRef(!command.display);
   const [query, setQuery] = useState(command.data.medication_text || '');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -122,31 +120,33 @@ export function MedicationRow({ command, commandIndex, onEdit, onDelete, readOnl
       newData.fdb_code = { system: 'UNSTRUCTURED', code: selectedDisplay, display: selectedDisplay };
     }
     onEdit(commandIndex, newData);
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    if (!command.display) {
+  const { flush, dirty } = useAutosave(
+    [selectedDisplay, selectedFdb, sig, alertFacility, alertFacilityTouched],
+    handleSave, { active: editing && !readOnly },
+  );
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending. A row added and left empty goes away.
+  const close = () => {
+    if (createdEmpty.current && !selectedDisplay.trim()) {
       onDelete(commandIndex);
       return;
     }
-    setQuery(command.data.medication_text || '');
-    setSelectedFdb(isFdbStructured(command.data.fdb_code) ? command.data.fdb_code : null);
-    setSelectedDisplay(command.data.medication_text || '');
-    setSig(command.data.sig || '');
-    setAlertFacility(command.data.alert_facility === true);
-    setAlertFacilityTouched(false);
+    flush();
     setResults([]);
     setEditing(false);
   };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleSave();
-    }
-    if (e.key === 'Escape') {
-      handleCancel();
+      close();
     }
   };
 
@@ -220,10 +220,7 @@ export function MedicationRow({ command, commandIndex, onEdit, onDelete, readOnl
             </button>
           </div>
           `}
-          <div class="questionnaire-form-actions">
-            <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-            <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-          </div>
+          <${SaveStatus} dirty=${dirty} />
         </div>
       </div>
     `;
