@@ -29,8 +29,8 @@ class NablaClient:
 
     _FRIENDLY_ERRORS: dict[str, str] = {
         "NOTE_GENERATION_TRANSCRIPT_TOO_SHORT": (
-            "The recording is too short to generate a note. You can record again or switch to manual. "
-            "Recording again starts over, so what was recorded so far won't be used."
+            "The recording is too short to generate a note. You can resume recording to add to it, "
+            "start again, or switch to manual. Starting again won't use what was recorded so far."
         ),
     }
 

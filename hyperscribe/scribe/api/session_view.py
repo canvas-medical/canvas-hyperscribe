@@ -1268,7 +1268,9 @@ def _note_provider_id(note_uuid: str | None) -> str | None:
     return str(provider_id) if provider_id is not None else None
 
 
-NO_TRANSCRIPT_ERROR = "No conversation was captured in this recording. You can record again, or switch to manual."
+NO_TRANSCRIPT_ERROR = (
+    "No conversation was captured in this recording. You can resume recording, start again, or switch to manual."
+)
 
 
 class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):

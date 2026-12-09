@@ -1839,6 +1839,15 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     }
   }, [recording, canEdit]);
 
+  // Add to a recording too short to generate from, instead of starting over.
+  const handleResumeRecording = useCallback(async () => {
+    if (!canEdit) return;
+    logEvent('RESUME_RECORDING');
+    setError(null);
+    setTranscriptCollapsed(false);
+    await recording.continueRecording();
+  }, [recording, canEdit]);
+
   const handleStartManual = useCallback(() => {
     if (!canEdit) return;
     logEvent('START_MANUAL');
@@ -3941,9 +3950,14 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
           ${(!error || generateRetryable) && html`
             <button class="generate-btn" data-action="generate-summary" onClick=${handleGenerate} disabled=${!canEdit}>Generate Summary</button>
           `}
+          ${error && !generateRetryable && html`
+            <button class="generate-btn" data-action="resume-recording" onClick=${handleResumeRecording} disabled=${!canEdit}>
+              Resume recording
+            </button>
+          `}
           ${error && html`
             <button class="start-ai-btn" data-action="record-again" onClick=${handleRecordAgain} disabled=${!canEdit}>
-              Record again
+              Start again
             </button>
             <button class="start-manual-btn" data-action="switch-to-manual" onClick=${() => { setError(null); handleStartManual(); }} disabled=${!canEdit || !selectedTemplate}>
               Switch to manual
