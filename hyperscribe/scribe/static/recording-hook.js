@@ -568,6 +568,17 @@ export function useRecording(noteId, initialTranscript, { mode = 'conversation' 
     }
   }, [connectAndRecord]);
 
+  // Re-open a finished session so the provider can add to a recording too short to
+  // generate from. The transcript so far is kept (saved as unfinished again), and
+  // recording continues exactly like resuming from a pause.
+  const continueRecording = useCallback(async () => {
+    setFinalized(false);
+    setFinishTruncated(false);
+    setStatus('paused');
+    await saveTranscriptToCache();
+    await resumeRecording();
+  }, [saveTranscriptToCache, resumeRecording]);
+
   const finishRecording = useCallback(async () => {
     // A pause drain may still be in flight — its teardown tail (up to ~30s of
     // signalEndOfStream/end()) re-enables the Finish button before
@@ -773,5 +784,6 @@ export function useRecording(noteId, initialTranscript, { mode = 'conversation' 
   return {
     status, entries, error, finalized, lastSaved, audioLevel, silenceWarning, micBlocked, micPrompting, connectionLost, catchUpSeconds, finishTruncated, awaitingTranscription, showLiveCatchUp,
     startRecording, pauseRecording, resumeRecording, finishRecording, retryMicPermission, finalizeWithGap, resetRecording,
+    continueRecording,
   };
 }

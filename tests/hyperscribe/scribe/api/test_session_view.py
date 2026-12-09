@@ -8045,3 +8045,33 @@ def test_summary_js_offers_record_again_and_manual_when_generate_fails() -> None
     assert "entriesRef.current = []" in reset
     assert "saveTranscriptToCache()" in reset
     assert "resetRecording," in hook_src[hook_src.rindex("return {") :]
+
+
+def test_summary_js_offers_resume_recording_when_recording_is_too_short() -> None:
+    """When retrying Generate can't help (empty or too-short recording), the provider can
+    resume the same recording: the transcript so far is kept and marked unfinished again.
+
+    Structural-static pin, like the other summary.js pins in this module.
+    """
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parents[4] / "hyperscribe" / "scribe" / "static"
+    summary_src = (static / "summary.js").read_text()
+    hook_src = (static / "recording-hook.js").read_text()
+
+    start = summary_src.index('<div class="summary-generate-banner">')
+    banner = summary_src[start : summary_src.index('data-action="record-again"', start)]
+    assert "${error && !generateRetryable && html`" in banner
+    assert 'data-action="resume-recording" onClick=${handleResumeRecording}' in banner
+
+    handler = summary_src[
+        summary_src.index("const handleResumeRecording") : summary_src.index("const handleStartManual")
+    ]
+    assert "recording.continueRecording()" in handler
+    assert "resetRecording" not in handler
+
+    cont = hook_src[hook_src.index("const continueRecording") : hook_src.index("const finishRecording")]
+    assert "setFinalized(false)" in cont
+    assert "entriesRef.current = []" not in cont
+    assert cont.index("saveTranscriptToCache()") < cont.index("resumeRecording()")
+    assert "continueRecording," in hook_src[hook_src.rindex("return {") :]
