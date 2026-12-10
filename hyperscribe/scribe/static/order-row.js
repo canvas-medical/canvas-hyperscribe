@@ -1281,7 +1281,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
 
   if (editing && !readOnly) {
     return html`
-      <div class="order-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
+      <div class="order-row editing" data-edit-key=${commandIndex} data-command-type=${activeTab} ref=${containerRef}>
         <div class="history-form">
           ${!isRecommendation && html`
             <div class="order-tabs-horizontal">
@@ -1408,7 +1408,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
                 </div>
                 <div class="history-form-field">
                   <label class="history-form-label${rxMissing.has('sig') ? ' field-missing' : ''}">Sig *</label>
-                  <input class="history-form-input${rxMissing.has('sig') ? ' input-missing' : ''}" type="text" maxLength=${SIG_MAX_LENGTH} value=${sig} onInput=${(e) => setSig(e.target.value)} placeholder="e.g. Take 1 tablet by mouth daily" />
+                  <input class="history-form-input${rxMissing.has('sig') ? ' input-missing' : ''}" type="text" data-phrase-field="sig" maxLength=${SIG_MAX_LENGTH} value=${sig} onInput=${(e) => setSig(e.target.value)} placeholder="e.g. Take 1 tablet by mouth daily" />
                   <div class="char-counter${sig.length > SIG_MAX_LENGTH - 100 ? sig.length > SIG_MAX_LENGTH ? ' over-limit' : ' near-limit' : ''}">${sig.length} / ${SIG_MAX_LENGTH}</div>
                 </div>
                 <div class="history-form-field">
@@ -1416,6 +1416,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
                   <input
                     class="history-form-input"
                     type="text"
+                    data-phrase-field="note_to_pharmacist"
                     maxLength=${NOTE_TO_PHARMACIST_MAX_LENGTH}
                     value=${noteToPharmacist}
                     onInput=${(e) => setNoteToPharmacist(e.target.value)}
