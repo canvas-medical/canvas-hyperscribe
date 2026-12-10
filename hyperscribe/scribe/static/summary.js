@@ -17,6 +17,8 @@ import { unsavedEditsMessage, findOpenEditors, sectionTitleFor, scrollToEditor }
 import { deriveDiagnoseAccepted } from '/plugin-io/api/hyperscribe/scribe/static/utils/diagnose-accepted.js';
 import { fetchWithRetry } from '/plugin-io/api/hyperscribe/scribe/static/utils/fetch-retry.js';
 import { SaveStatusContext } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
+import { phrasesStore, expandPhrases, withFillIns } from '/plugin-io/api/hyperscribe/scribe/static/utils/dot-phrases.js';
+import { installPhrasePopup } from '/plugin-io/api/hyperscribe/scribe/static/phrase-popup.js';
 
 const html = htm.bind(h);
 
@@ -100,6 +102,7 @@ const isLabIncompleteForApprove = (d) => {
 // Single source of truth for recommendation-side validation. Returns the
 // failure reason for the COMMANDS_FILTERED audit, or null if insertable.
 const getAcceptedRecFailureReason = (c) => {
+  if (c._phrase_fill_ins?.length) return 'phrase_fill_ins';
   if (isRxCommand(c) && isRxIncomplete(c.data)) return 'rx_incomplete';
   if (c.command_type === 'refer' && isReferIncompleteForApprove(c.data)) return 'refer_incomplete';
   if (c.command_type === 'lab_order' && isLabIncompleteForApprove(c.data)) return 'lab_incomplete';
@@ -109,6 +112,7 @@ const getAcceptedRecFailureReason = (c) => {
 // type-specific gates in the `insertable` filter so the user gets the same
 // per-card error they'd see for a server-side rejection.
 const _commandValidationReason = (c) => {
+  if (c._phrase_fill_ins?.length) return 'phrase_fill_ins';
   if (isRxCommand(c) && isRxIncomplete(c.data)) return 'rx_incomplete';
   if (c.command_type === 'refer') return 'refer_incomplete';
   if (c.command_type === 'imaging_order') return 'imaging_incomplete';
@@ -119,6 +123,7 @@ const _commandValidationReason = (c) => {
 };
 const _validationErrorMessage = (c, reason, context = 'approving') => {
   const suffix = `Open it to fix before ${context}.`;
+  if (reason === 'phrase_fill_ins') return `This has dot phrase text to fill in: ${c._phrase_fill_ins.join(', ')}. ${suffix}`;
   if (reason === 'rx_incomplete') return `This prescription is missing required fields or contains invalid values (e.g. non-ASCII characters in sig, refills out of range, trailing-zero quantity). ${suffix}`;
   if (reason === 'refer_incomplete') return `This referral is missing required fields (indications, notes to specialist, clinical question, or service provider). ${suffix}`;
   if (reason === 'imaging_incomplete') return `This imaging order is missing required fields (image code, service provider, ordering provider, or diagnosis codes). ${suffix}`;
@@ -1101,6 +1106,12 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   // For an author, canEdit === authorEditable, so authors are unaffected.
   const authorEditable = isNoteEditable && !approved;
   const canEdit = isAuthor && authorEditable;
+  // Dot Phrases, when installed: a popup offers phrases while typing a code, and codes typed
+  // in Scribe are swapped on each edit.
+  useEffect(() => {
+    if (canEdit) phrasesStore.load(noteId);
+  }, [canEdit, noteId]);
+  useEffect(() => installPhrasePopup(() => phrasesStore.get()), []);
   // Lock takes precedence over authorship in the banner messaging.
   const readOnlyReason = noteLocked
     ? 'locked'
@@ -1982,6 +1993,8 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       const updated = prev.map((cmd, i) => {
         if (i !== index) return cmd;
         const type = newType || cmd.command_type;
+        const phrased = expandPhrases(type, newData, cmd._phrase_fill_ins, phrasesStore.get());
+        newData = phrased.data;
         let next;
         if (type === 'history_review' || type === 'chart_review' || type === 'ros' || type === 'physical_exam' || type === 'mental_status_exam') {
           const display = (newData.sections || []).map(s => s.title).join(' | ');
@@ -2110,6 +2123,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         // remove_allergy/resolve_condition were silently dropped at
         // handleInsert because `_amend_edited` was never set on those
         // branches.
+        next = withFillIns(next, phrased.fillIns);
         return isAmendEdit(cmd) ? { ...next, _amend_edited: true } : next;
       });
       saveSummaryToCache(noteData, updated, false, { recommendations, unmatched_conditions: unmatchedConditions, diagnosis_suggestions: diagnosisSuggestions });
@@ -2385,8 +2399,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   const handleEditRecommendation = useCallback((index, newData, newType) => {
     if (!canEdit) return;
     logEvent('EDIT_REC', { index, commandType: newType, data: newData });
-    setRecommendations(prev => prev.map((cmd, i) => {
-      if (i !== index) return cmd;
+    const edit = (cmd, newData) => {
       const type = newType || cmd.command_type;
       if (type === 'medication_statement') {
         return { ...cmd, data: newData, display: newData.medication_text || '', accepted: true };
@@ -2421,6 +2434,11 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         return { ...cmd, command_type: type, data: { ...preserved, ...newData }, display: tests || cmd.display, accepted: isComplete };
       }
       return { ...cmd, data: newData, accepted: true };
+    };
+    setRecommendations(prev => prev.map((cmd, i) => {
+      if (i !== index) return cmd;
+      const phrased = expandPhrases(newType || cmd.command_type, newData, cmd._phrase_fill_ins, phrasesStore.get());
+      return withFillIns(edit(cmd, phrased.data), phrased.fillIns);
     }));
   }, [canEdit]);
 
@@ -2970,6 +2988,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       // (Amend-edited commands have been re-stamped above with the new
       // uuid + already_documented=true, so they naturally filter out here.)
       if (c.already_documented || c.command_uuid) return false;
+      if (c._phrase_fill_ins?.length) return false;
       if (!c.display && !(SECTION_TYPES.has(c.command_type) && c.data?.sections?.length > 0)) return false;
       if (c.command_type === 'imaging_order' && (!c.data.image_code || !c.data.service_provider || !c.data.ordering_provider_id || !c.data.diagnosis_codes || c.data.diagnosis_codes.length === 0)) return false;
       // All three Rx command types share the same canvas-core schema and must

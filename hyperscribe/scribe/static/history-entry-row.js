@@ -259,7 +259,7 @@ export function HistoryEntryRow({ command, commandIndex, onEdit, onDelete, readO
     const FormComponent = FORM_COMPONENTS[command.command_type];
     if (!FormComponent) return null;
     return html`
-      <div class="order-row editing" data-edit-key=${commandIndex} ref=${ref}>
+      <div class="order-row editing" data-edit-key=${commandIndex} data-command-type=${command.command_type} ref=${ref}>
         <${FormComponent}
           command=${command}
           commandIndex=${commandIndex}

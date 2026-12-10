@@ -2412,6 +2412,13 @@ select.history-form-input {
   transition: background 0.14s, color 0.14s; }
 .q-undo:hover { color: #b91c1c; background: #fbe9e9; }
 
+/* Dot Phrases popup while typing a code in a Scribe text box. */
+.phrase-popup { position: fixed; z-index: 1000; min-width: 280px; max-width: 480px; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); padding: 4px; }
+.phrase-popup-item { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.phrase-popup-item.active { background: #eef2ff; }
+.phrase-popup-code { font-size: 13px; font-weight: 700; color: #052B49; }
+.phrase-popup-text { font-size: 12px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* Lab recommendation AOE preview */
 .rec-aoe-summary {
     margin-top: 8px; padding-top: 6px; border-top: 1px dashed #e5e7eb;

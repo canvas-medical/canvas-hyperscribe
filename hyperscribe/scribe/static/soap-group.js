@@ -571,7 +571,7 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
 
   if (editing && !readOnly) {
     return html`
-      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex} ref=${editRef}>
+      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex} data-command-type=${command.command_type} ref=${editRef}>
         ${showBackground
           ? html`
             <div class="diagnose-field">

@@ -110,7 +110,7 @@ export function TaskRow({ command, commandIndex, onEdit, onDelete, assignees, re
 
   if (editing && !readOnly) {
     return html`
-      <div class="task-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
+      <div class="task-row editing" data-edit-key=${commandIndex} data-command-type=${command.command_type} ref=${containerRef}>
         <div class="history-form">
           <div class="history-form-field">
             <label class="history-form-label">Task</label>
