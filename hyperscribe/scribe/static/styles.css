@@ -2427,3 +2427,17 @@ select.history-form-input {
 
 .save-status { font-size: 11px; color: #9ca3af; line-height: 1.4; margin-top: 6px; text-align: right; }
 .save-status--error { color: #dc2626; }
+
+/* Order Favorites picker and "Save as favorite" in the Scribe tab. */
+.favorites-panel { flex-basis: 100%; border: 1px solid #d1d5db; border-radius: 8px; padding: 12px; background: #fff; }
+.favorites-panel-header { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.favorites-search { flex: 1; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; }
+.favorites-manage { font-size: 12px; color: #052B49; }
+.favorites-group { margin-top: 8px; }
+.favorites-group-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #6b7280; margin-bottom: 4px; }
+.favorites-item { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 13px; cursor: pointer; }
+.favorites-item--stale { color: #9ca3af; cursor: default; }
+.favorites-detail { font-size: 12px; color: #6b7280; }
+.favorites-empty { font-size: 13px; color: #6b7280; }
+.favorites-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.save-as-favorite { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
