@@ -2,6 +2,7 @@ import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
 import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
+import { SaveAsFavorite } from '/plugin-io/api/hyperscribe/scribe/static/favorites-picker.js';
 import { medicationOptionLabel } from './med-option-label.js';
 
 const html = htm.bind(h);
@@ -1895,6 +1896,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
                 </button>
               </div>
             `}
+            ${(activeTab === 'prescribe' || activeTab === 'lab_order') && html`<${SaveAsFavorite} commandType=${activeTab} data=${buildData()?.data} />`}
             <${SaveStatus} dirty=${dirty} valid=${valid} />
           </div>
         </div>

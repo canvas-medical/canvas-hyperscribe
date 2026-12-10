@@ -528,7 +528,7 @@ function buildCommandBySectionKey(commands) {
   return map;
 }
 
-function renderSoapGroups(sections, commandBySectionKey, onEditCommand, onDeleteCommand, { adHocCommands, objectiveAdHocCommands, historyAdHocCommands, subjectiveAdHocCommands, chargeAdHocCommands, assignees, onAddTask, onAddOrder, onAddPlan, onMoveToPlan, onAddAppointment, onAddMedication, onAddAllergy, onAddStopMedication, onAddRemoveAllergy, onAddResolveCondition, onAddHistory, onAddQuestionnaire, onAddCharge, onAddTemplateCharge, onRemoveChargeByCpt, templateCharges, readOnly, canEdit = true, isAmending, sectionConditions, patientId, noteId, staffId, staffName, recommendations, onEditRecommendation, onDeleteRecommendation, onAcceptRecommendation, onRejectRecommendation, onAddCondition, unmatchedConditions, diagnosisSuggestions, onAddNow, onAddVitals, onAddPhysicalExam, onAddMentalStatusExam, hideRejected, alertFacilityCommands, onEditingChange, questionnaireScores, chargeMatrixDiagnoses, chargeMatrixCharges, searchCharges, suggestedCharges, onToggleChargePointer, onReorderDiagnoses, onAddChargeModifier, onRemoveChargeModifier, onSetChargeComment, onClearChargeComment, onRemoveChargeByUuid, examTemplates, onCarryForwardExam, onMergeExamTemplate, examMergeKinds, examMergeTemplate, noteDiagnoses, isPsychiatry, dictation, transcriptFinalized, questionnaireFillEnabled } = {}) {
+function renderSoapGroups(sections, commandBySectionKey, onEditCommand, onDeleteCommand, { adHocCommands, objectiveAdHocCommands, historyAdHocCommands, subjectiveAdHocCommands, chargeAdHocCommands, assignees, onAddTask, onAddOrder, onAddFavoriteOrders, onAddPlan, onMoveToPlan, onAddAppointment, onAddMedication, onAddAllergy, onAddStopMedication, onAddRemoveAllergy, onAddResolveCondition, onAddHistory, onAddQuestionnaire, onAddCharge, onAddTemplateCharge, onRemoveChargeByCpt, templateCharges, readOnly, canEdit = true, isAmending, sectionConditions, patientId, noteId, staffId, staffName, recommendations, onEditRecommendation, onDeleteRecommendation, onAcceptRecommendation, onRejectRecommendation, onAddCondition, unmatchedConditions, diagnosisSuggestions, onAddNow, onAddVitals, onAddPhysicalExam, onAddMentalStatusExam, hideRejected, alertFacilityCommands, onEditingChange, questionnaireScores, chargeMatrixDiagnoses, chargeMatrixCharges, searchCharges, suggestedCharges, onToggleChargePointer, onReorderDiagnoses, onAddChargeModifier, onRemoveChargeModifier, onSetChargeComment, onClearChargeComment, onRemoveChargeByUuid, examTemplates, onCarryForwardExam, onMergeExamTemplate, examMergeKinds, examMergeTemplate, noteDiagnoses, isPsychiatry, dictation, transcriptFinalized, questionnaireFillEnabled } = {}) {
   return SOAP_GROUPS
     .map(group => {
       const matching = sections.filter(s => group.keys.has(s.key.toLowerCase()));
@@ -551,6 +551,7 @@ function renderSoapGroups(sections, commandBySectionKey, onEditCommand, onDelete
         assignees=${isPlan ? assignees : null}
         onAddTask=${isPlan ? onAddTask : null}
         onAddOrder=${isPlan ? onAddOrder : null}
+        onAddFavoriteOrders=${isPlan ? onAddFavoriteOrders : null}
         onAddPlan=${isPlan ? onAddPlan : null}
         onMoveToPlan=${isPlan ? onMoveToPlan : null}
         onAddAppointment=${isPlan ? onAddAppointment : null}
@@ -2272,6 +2273,13 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     }]);
   }, [canEdit]);
 
+  // Orders picked from Order Favorites, already filled in.
+  const handleAddFavoriteOrders = useCallback((orders) => {
+    logEvent('ADD_FAVORITE_ORDERS', { count: orders.length });
+    if (!canEdit) return;
+    setCommands(prev => [...prev, ...orders]);
+  }, [canEdit]);
+
   const handleAddPlan = useCallback(() => {
     logEvent('ADD_PLAN');
     if (!canEdit) return;
@@ -3985,6 +3993,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
           // handlers also self-guard on canEdit and the server rejects non-author writes.
           onAddTask: authorEditable ? handleAddTask : null,
           onAddOrder: authorEditable ? handleAddOrder : null,
+          onAddFavoriteOrders: authorEditable ? handleAddFavoriteOrders : null,
           onAddPlan: authorEditable ? handleAddPlan : null,
           onMoveToPlan: authorEditable ? handleMoveToPlan : null,
           onAddAppointment: authorEditable ? handleAddAppointment : null,
