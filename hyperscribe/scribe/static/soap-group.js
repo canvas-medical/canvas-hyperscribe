@@ -841,22 +841,25 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
             const apptCmds = (cmds || []).filter(e => e.command.command_type === 'plan');
             const apptPlaceholder = { command_type: 'plan', section_key: 'appointments', display: '', selected: true, already_documented: false, data: { narrative: '' } };
             if (readOnly && apptCmds.length === 0) return null;
+            const apptRows = apptCmds.length === 0 && !readOnly && onAddAppointment
+              ? [{ command: apptPlaceholder, index: 'appointments_placeholder', placeholder: true }]
+              : apptCmds;
             return html`
               <div class="subsection" key=${s.key}>
                 <div class="subsection-title" data-section-title>Wrap Up</div>
-                ${apptCmds.map(entry => {
-                  const apptRowReadOnly = rowLocked(entry.command, readOnly, isAmending);
-                  const showRemove = !readOnly && !entry.command.already_documented && !entry.command._adding;
+                ${apptRows.map((entry, i) => {
+                  const apptRowReadOnly = !entry.placeholder && rowLocked(entry.command, readOnly, isAmending);
+                  const showRemove = !entry.placeholder && !readOnly && !entry.command.already_documented && !entry.command._adding;
                   // recommendation-block flex → content left, remove-X pinned upper-right,
                   // matching every other card.
                   return html`
-                    <div class=${`content-block recommendation-block rec-narrative${apptRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+                    <div class=${`content-block recommendation-block rec-narrative${apptRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${`appt-${i}`}>
                       ${apptRowReadOnly && entry.command.already_documented && ICON_LOCK}
                       <div class="recommendation-content">
                         <${CommandRow}
                           command=${entry.command}
                           commandIndex=${entry.index}
-                          onEdit=${onEditCommand}
+                          onEdit=${entry.placeholder ? (_, data) => onAddAppointment(data) : onEditCommand}
                           readOnly=${apptRowReadOnly}
                           onEditingChange=${onEditingChange}
                         />
@@ -865,17 +868,6 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                     </div>
                   `;
                 })}
-                ${apptCmds.length === 0 && !readOnly && onAddAppointment && html`
-                  <div class="content-block rec-narrative">
-                    <${CommandRow}
-                      command=${apptPlaceholder}
-                      commandIndex="appointments_placeholder"
-                      onEdit=${(_, data) => onAddAppointment(data)}
-                      readOnly=${false}
-                      onEditingChange=${onEditingChange}
-                    />
-                  </div>
-                `}
               </div>
             `;
           }
