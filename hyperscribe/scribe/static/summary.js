@@ -1080,9 +1080,9 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     const cleanup = connectScribeWS(noteId, (msg) => {
       if (msg.type === 'NOTE_STATE_CHANGED') {
         setNoteEditable(msg.editable);
-        // KOALA-6315: note becoming editable = the "Amend" click → enter edit
-        // mode directly. applyMakeChanges no-ops unless finalized + author.
-        if (msg.editable) applyMakeChangesRef.current();
+        // Unlocking a signed note (the "Amend" click) → enter edit mode directly.
+        // applyMakeChanges no-ops unless finalized + author.
+        if (msg.amend) applyMakeChangesRef.current();
       }
     });
     return cleanup;

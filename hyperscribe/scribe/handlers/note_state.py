@@ -54,6 +54,9 @@ class NoteStateHandler(BaseHandler):
                     "note_id": note_uuid,
                     "state": state_event.state,
                     "editable": editable,
+                    # Only unlocking a signed note (Amend) reopens the Scribe tab. Pushing charges
+                    # is editable too, and a Sign blocked after pushing charges must keep the approval.
+                    "amend": state_event.state == NoteStates.UNLOCKED,
                 },
             ).apply()
         ]
