@@ -100,8 +100,6 @@ class Constants:
     CUSTOMER_IDENTIFIER = "CUSTOMER_IDENTIFIER"
     #
     SECRET_API_SIGNING_KEY = "APISigningKey"
-    SECRET_AUDIO_HOST = "AudioHost"
-    SECRET_AUDIO_HOST_PRE_SHARED_KEY = "AudioHostSharedSecret"
     SECRET_AUDIO_INTERVAL = "AudioIntervalSeconds"
     SECRET_AUDIO_LLM_KEY = "KeyAudioLLM"
     SECRET_AUDIO_LLM_VENDOR = "VendorAudioLLM"

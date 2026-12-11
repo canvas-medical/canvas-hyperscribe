@@ -51,7 +51,6 @@ def test_handle(launch_modal_effect, authenticator, note_db):
     event = Event(EventRequest(context='{"note_id":5481}'))
     event.target = TargetType(id="patientId", type=Patient)
     secrets = {
-        "AudioHost": "https://the.audio.server/path/to/audios/",
         "AudioIntervalSeconds": 7,
         "APISigningKey": "theApiSigningKey",
         "CopilotsTeamFHIRGroupId": "theCopilotsTeamFHIRGroupId",
@@ -125,7 +124,6 @@ def test_visible(editable_note):
                 )
             )
             secrets = {
-                "AudioHost": "theAudioHost",
                 "KeyTextLLM": "theKeyTextLLM",
                 "VendorTextLLM": "theVendorTextLLM",
                 "KeyAudioLLM": "theKeyAudioLLM",
