@@ -3040,9 +3040,12 @@ def test_insert_commands_audit_payload_excludes_display_phi(mock_build: MagicMoc
         )
 
 
+@patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.audit_event")
 @patch("hyperscribe.scribe.api.session_view.Command")
-def test_verify_commands_audit_payload_excludes_display_phi(mock_command: MagicMock, mock_audit: MagicMock) -> None:
+def test_verify_commands_audit_payload_excludes_display_phi(
+    mock_command: MagicMock, mock_audit: MagicMock, mock_note: MagicMock
+) -> None:
     """HIPAA regression: the COMMANDS_VERIFIED audit payload must NOT carry the
     ``display`` field in either the ``verified`` or ``failed`` lists. Same
     rationale as INSERT_COMMANDS / AMEND_EXISTING_COMMANDS: ``display`` is
@@ -3056,6 +3059,9 @@ def test_verify_commands_audit_payload_excludes_display_phi(mock_command: MagicM
         {"id": "uuid-failed", "anchor_object_type": "X", "anchor_object_dbid": None},
     ]
 
+    mock_note.objects.only.return_value.filter.return_value.first.return_value.body = [
+        {"type": "command_node", "attrs": {"id": u}} for u in ("uuid-verified", "uuid-failed", "u1", "u2")
+    ]
     view = _helper_instance()
     attempted = [
         {
@@ -7442,9 +7448,12 @@ def test_post_generate_note_near_miss_audit(
 # --- KOALA-4800: verification banner count correctness ---
 
 
+@patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.audit_event")
 @patch("hyperscribe.scribe.api.session_view.Command")
-def test_verify_commands_dedups_duplicate_command_uuids(mock_command: MagicMock, mock_audit: MagicMock) -> None:
+def test_verify_commands_dedups_duplicate_command_uuids(
+    mock_command: MagicMock, mock_audit: MagicMock, mock_note: MagicMock
+) -> None:
     """KOALA-4800: the banner count is ``len(verified) + len(failed)``. The
     pre-fix frontend concatenated ``addNowAttemptedRef.current + data.attempted``
     (+ amend entries), which could list the same logical command twice — often
@@ -7457,6 +7466,9 @@ def test_verify_commands_dedups_duplicate_command_uuids(mock_command: MagicMock,
         {"id": "u1", "anchor_object_type": "X", "anchor_object_dbid": 42},
     ]
 
+    mock_note.objects.only.return_value.filter.return_value.first.return_value.body = [
+        {"type": "command_node", "attrs": {"id": u}} for u in ("uuid-verified", "uuid-failed", "u1", "u2")
+    ]
     view = _helper_instance()
     attempted = [
         {"command_uuid": "u1", "command_type": "medicalHistory", "display": "PMH: asthma"},
@@ -7472,9 +7484,12 @@ def test_verify_commands_dedups_duplicate_command_uuids(mock_command: MagicMock,
     assert len(data["verified"]) + len(data["failed"]) == 1
 
 
+@patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.audit_event")
 @patch("hyperscribe.scribe.api.session_view.Command")
-def test_verify_commands_drops_entries_without_command_uuid(mock_command: MagicMock, mock_audit: MagicMock) -> None:
+def test_verify_commands_drops_entries_without_command_uuid(
+    mock_command: MagicMock, mock_audit: MagicMock, mock_note: MagicMock
+) -> None:
     """KOALA-4800: attempted entries with an empty or missing ``command_uuid``
     must be dropped, not counted. A missing key would previously raise KeyError
     when building the ``uuids`` list; an empty string would resolve to a phantom
@@ -7484,6 +7499,9 @@ def test_verify_commands_drops_entries_without_command_uuid(mock_command: MagicM
         {"id": "u1", "anchor_object_type": "X", "anchor_object_dbid": 42},
     ]
 
+    mock_note.objects.only.return_value.filter.return_value.first.return_value.body = [
+        {"type": "command_node", "attrs": {"id": u}} for u in ("uuid-verified", "uuid-failed", "u1", "u2")
+    ]
     view = _helper_instance()
     attempted = [
         {"command_uuid": "u1", "command_type": "hpi", "display": "Back pain"},
@@ -7498,6 +7516,45 @@ def test_verify_commands_drops_entries_without_command_uuid(mock_command: MagicM
     assert len(data["verified"]) == 1
     assert len(data["failed"]) == 0
     assert len(data["verified"]) + len(data["failed"]) == 1
+
+
+def _verify(attempted: list[dict[str, Any]], rows: list[dict[str, Any]], body: Any) -> dict[str, Any]:
+    with (
+        patch("hyperscribe.scribe.api.session_view.audit_event"),
+        patch("hyperscribe.scribe.api.session_view.Command") as mock_command,
+        patch("hyperscribe.scribe.api.session_view.Note") as mock_note,
+    ):
+        mock_command.objects.filter.return_value.values.return_value = rows
+        mock_note.objects.only.return_value.filter.return_value.first.return_value.body = body
+        view = _helper_instance()
+        view.request = SimpleNamespace(body=json.dumps({"note_uuid": "note-1", "attempted": attempted}))
+        return dict(json.loads(view.post_verify_commands()[0].content))
+
+
+def test_verify_commands_flags_a_command_missing_from_the_note_body() -> None:
+    """A later note save can overwrite the body with a stale copy: the command row and
+    its anchor still exist, but the note opens blank. That must not report verified."""
+    attempted = [
+        {"command_uuid": "u-kept", "command_type": "hpi"},
+        {"command_uuid": "u-wiped", "command_type": "refer"},
+    ]
+    rows = [
+        {"id": "u-kept", "anchor_object_type": "X", "anchor_object_dbid": 1, "state": "committed"},
+        {"id": "u-wiped", "anchor_object_type": "X", "anchor_object_dbid": 2, "state": "committed"},
+    ]
+    data = _verify(attempted, rows, [{"type": "command_node", "attrs": {"id": "u-kept"}}])
+
+    assert [v["command_uuid"] for v in data["verified"]] == ["u-kept"]
+    assert data["failed"] == [{"command_uuid": "u-wiped", "command_type": "refer", "reason": "not_in_body"}]
+
+
+def test_verify_commands_does_not_expect_a_removed_command_in_the_body() -> None:
+    attempted = [{"command_uuid": "u-removed", "command_type": "hpi"}]
+    rows = [{"id": "u-removed", "anchor_object_type": "X", "anchor_object_dbid": 1, "state": "entered_in_error"}]
+    data = _verify(attempted, rows, [])
+
+    assert [v["command_uuid"] for v in data["verified"]] == ["u-removed"]
+    assert data["failed"] == []
 
 
 def test_summary_js_canonicalizes_command_type_in_restamp_uuidmap() -> None:

@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import { medicationOptionLabel } from './med-option-label.js';
 
 const html = htm.bind(h);
@@ -22,6 +23,8 @@ const SIG_MAX_LENGTH = 1000;
 const REFILLS_MIN = 0;
 const REFILLS_MAX = 99;
 const RX_TAB_KEYS = new Set(['prescribe', 'refill', 'adjust_prescription']);
+// Fields the provider fills in on some tab; with none set, a new order card is still blank.
+const BLANK_CHECK_KEYS = ['medication_text', 'tests_order_codes', 'image_code', 'additional_details', 'service_provider', 'refer_to_display', 'clinical_question', 'notes_to_specialist', 'comment'];
 
 // Per-command-type default for Alert Facility. Prescribe and adjust prescription
 // default on; refill off. Applied everywhere (toggle, recorded value, display) so
@@ -301,10 +304,8 @@ function InteractionWarningInline({ warning }) {
 export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, alertFacilityCommands = new Set(), patientId, noteId, staffId, staffName, noteDiagnoses = [], isRecommendation, onEditingChange }) {
   const isNew = !command.display;
   const [editing, setEditing] = useState(isNew);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const createdEmpty = useRef(isNew);
+  const everSaved = useRef(false);
   const [activeTab, setActiveTab] = useState(command.command_type || 'prescribe');
 
   // Per-tab Rx state snapshots (saved when switching away, restored when switching back).
@@ -737,7 +738,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
   };
 
   const handleLabTestSelect = (test) => {
-    setSelectedTests([...selectedTests, test]);
+    if (!selectedTests.some(t => t.order_code === test.order_code)) setSelectedTests([...selectedTests, test]);
     setLabTestQuery('');
     setLabTestResults([]);
     if (labTestInputRef.current) labTestInputRef.current.focus({ preventScroll: true });
@@ -1162,10 +1163,11 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
     checkInteractions(result.fdb_code, result.description);
   };
 
-  const handleSave = () => {
+  // What Save used to send: null for an Rx card with no medication yet (nothing to save).
+  const buildData = () => {
     let data = {};
     if (activeTab === 'prescribe' || REFILL_TABS.has(activeTab)) {
-      if (!selectedMedDisplay.trim()) return;
+      if (!selectedMedDisplay.trim()) return null;
       const selectedQty = medQuantities.find(q => q.value === typeToDispense);
       const decoded = typeToDispense ? decodeClinicalQuantity(typeToDispense) : null;
       data = {
@@ -1186,7 +1188,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
       };
       // Alert Facility: materialize only when this command type is enabled AND it's a
       // brand-new card or the user set it; otherwise preserve any existing value (and leave
-      // a value-less card blank). handleSave rebuilds `data` from scratch, so an existing
+      // a value-less card blank). buildData rebuilds `data` from scratch, so an existing
       // value must be carried over — preserved regardless of the enable gate.
       if (alertFacilityCommands.has(activeTab) && (isNew || alertFacilityTouched)) {
         data.alert_facility = alertFacility;
@@ -1237,25 +1239,48 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
         comment: referComment || null,
       };
     }
-    onEdit(commandIndex, data, activeTab);
-    setEditing(false);
+    return { data, tab: activeTab };
   };
 
-  const handleCancel = () => {
-    if (isNew) {
+  // Length limits hold a save; missing Rx fields don't, since Approve and Add Now
+  // check those (same predicate) and a half-built prescription should survive a reload.
+  const valid = sig.length <= SIG_MAX_LENGTH
+    && noteToPharmacist.length <= NOTE_TO_PHARMACIST_MAX_LENGTH
+    && labComment.length <= 128
+    && imagingDetails.length <= 1024
+    && imagingComment.length <= 1024;
+  // A new card isn't saved until the provider fills something in.
+  const draftData = buildData();
+  const blank = !draftData || !BLANK_CHECK_KEYS.some((k) => {
+    const v = draftData.data[k];
+    return Array.isArray(v) ? v.length > 0 : !!v;
+  });
+  const { flush, dirty } = useAutosave(draftData, (d) => {
+    if (!d || (blank && createdEmpty.current && !everSaved.current)) return;
+    everSaved.current = true;
+    onEdit(commandIndex, d.data, d.tab);
+  }, { active: editing && !readOnly, valid });
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending. A new card closed
+  // untouched goes away; one over a length limit stays open so nothing is lost.
+  const close = () => {
+    if (createdEmpty.current && !everSaved.current && blank) {
       onDelete(commandIndex);
       return;
     }
+    if (!valid) return;
+    flush();
     setEditing(false);
   };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') handleCancel();
-  };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   if (editing && !readOnly) {
     return html`
-      <div class="order-row editing" data-edit-key=${commandIndex} ref=${containerRef} onKeyDown=${handleKeyDown}>
+      <div class="order-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
         <div class="history-form">
           ${!isRecommendation && html`
             <div class="order-tabs-horizontal">
@@ -1870,52 +1895,7 @@ export function OrderRow({ command, commandIndex, onEdit, onDelete, readOnly, al
                 </button>
               </div>
             `}
-            <div class="questionnaire-form-actions">
-              <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-              <button
-                type="button"
-                class="form-btn form-btn-save"
-                disabled=${(() => {
-                  // Length-based gating (applies to whichever tab is active).
-                  if (sig.length > SIG_MAX_LENGTH) return true;
-                  if (noteToPharmacist.length > NOTE_TO_PHARMACIST_MAX_LENGTH) return true;
-                  if (labComment.length > 128) return true;
-                  if (imagingDetails.length > 1024) return true;
-                  if (imagingComment.length > 1024) return true;
-                  // Required-field gating for Rx tabs. The same predicate runs
-                  // in summary.js (Approve / Add Now) and in
-                  // _rx_validation.py on the server. Saving an Rx card with
-                  // missing fields previously slipped past every layer and
-                  // failed at REVIEW after the user thought it succeeded.
-                  if (RX_TAB_KEYS.has(activeTab)) {
-                    if (!selectedFdb) return true;
-                    if (!sig) return true;
-                    const qtyNum = quantity === '' || quantity == null ? null : Number(quantity);
-                    const qtyStr = String(quantity ?? '').trim();
-                    if (qtyNum == null || Number.isNaN(qtyNum) || qtyNum <= 0
-                        || (qtyStr.includes('.') && (qtyStr.endsWith('0') || qtyStr.endsWith('.')))) {
-                      return true;
-                    }
-                    if (!typeToDispense) return true;
-                    const refillsNum = refills === '' || refills == null ? null : Number(refills);
-                    if (refillsNum == null || Number.isNaN(refillsNum) || !Number.isInteger(refillsNum)
-                        || refillsNum < REFILLS_MIN || refillsNum > REFILLS_MAX) {
-                      return true;
-                    }
-                    // Days supply: optional, but if present must be a
-                    // non-negative integer (mirrors _validate_days_supply).
-                    if (daysSupply !== '' && daysSupply != null) {
-                      const daysNum = Number(daysSupply);
-                      if (!Number.isFinite(daysNum) || !Number.isInteger(daysNum) || daysNum < 0) return true;
-                    }
-                    // substitutions is a boolean toggle in the UI (true -> "allowed"),
-                    // so it can't be missing — no extra check needed here.
-                  }
-                  return false;
-                })()}
-                onClick=${handleSave}
-              >Save</button>
-            </div>
+            <${SaveStatus} dirty=${dirty} valid=${valid} />
           </div>
         </div>
       </div>

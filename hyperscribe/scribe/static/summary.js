@@ -15,6 +15,8 @@ import { FinishRecordingButton } from '/plugin-io/api/hyperscribe/scribe/static/
 import { canSignCharges, MAX_POINTERS, MAX_MODIFIERS } from '/plugin-io/api/hyperscribe/scribe/static/charge-matrix.js';
 import { unsavedEditsMessage, findOpenEditors, sectionTitleFor, scrollToEditor } from '/plugin-io/api/hyperscribe/scribe/static/utils/unsaved-edits.js';
 import { deriveDiagnoseAccepted } from '/plugin-io/api/hyperscribe/scribe/static/utils/diagnose-accepted.js';
+import { fetchWithRetry } from '/plugin-io/api/hyperscribe/scribe/static/utils/fetch-retry.js';
+import { SaveStatusContext } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -264,9 +266,14 @@ function VerificationSummary({ result }) {
   // empty so this equals verified+failed; the guard matters only if a phantom
   // ever slips past the attempted-set construction upstream.
   const total = result.verified.length + result.failed.length;
+  // Saved but wiped from the note body by a later note save: the note opens blank,
+  // and only support can restore it.
+  const missingFromNote = result.failed.length > 0 && result.failed.every(f => f.reason === 'not_in_body');
   const headline = result.ok
     ? `All ${result.verified.length} command(s) inserted successfully`
-    : `${result.failed.length} of ${total} command(s) failed to insert`;
+    : missingFromNote
+      ? `${result.failed.length} of ${total} command(s) are missing from the note. Please contact support.`
+      : `${result.failed.length} of ${total} command(s) failed to insert`;
   return html`
     <div class="verification-banner ${result.ok ? 'verification-ok' : 'verification-error'}">
       <div class="verification-headline" onClick=${() => setExpanded(prev => !prev)}>
@@ -738,6 +745,12 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   // tab doesn't fire one POST per state change against a note it can't
   // actually save to. Brigade was generating ~11.9k of these in 14 days.
   const saveBlockedRef = useRef(false);
+  // Summary save status for the editors' Saving / Saved / Error line. A failed save
+  // is retried with the latest state; the edits stay in this tab meanwhile.
+  const [saveStatus, setSaveStatus] = useState('saved');
+  const saveSeqRef = useRef(0);
+  const retryTimerRef = useRef(null);
+  const saveSummaryRef = useRef(null);
 
   const [editingFields, setEditingFields] = useState(new Set());
 
@@ -1067,9 +1080,9 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     const cleanup = connectScribeWS(noteId, (msg) => {
       if (msg.type === 'NOTE_STATE_CHANGED') {
         setNoteEditable(msg.editable);
-        // KOALA-6315: note becoming editable = the "Amend" click → enter edit
-        // mode directly. applyMakeChanges no-ops unless finalized + author.
-        if (msg.editable) applyMakeChangesRef.current();
+        // Unlocking a signed note (the "Amend" click) → enter edit mode directly.
+        // applyMakeChanges no-ops unless finalized + author.
+        if (msg.amend) applyMakeChangesRef.current();
       }
     });
     return cleanup;
@@ -1105,6 +1118,9 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     // action (Amend / state change), and those paths reset isNoteEditable
     // via the NOTE_STATE_CHANGED WS message — they don't go through here.
     if (saveBlockedRef.current) return;
+    clearTimeout(retryTimerRef.current);
+    const seq = ++saveSeqRef.current;
+    setSaveStatus('saving');
     try {
       const res = await fetch(`${API_BASE}/save-summary`, {
         method: 'POST',
@@ -1118,10 +1134,19 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         // aren't sticking.
         saveBlockedRef.current = true;
       }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (seq === saveSeqRef.current) setSaveStatus('saved');
     } catch (err) {
       console.error('Failed to save summary to cache:', err);
+      if (seq !== saveSeqRef.current) return;
+      setSaveStatus('error');
+      logEvent('SAVE_SUMMARY_FAILED', { error: err.message });
+      if (!saveBlockedRef.current) {
+        retryTimerRef.current = setTimeout(() => saveSummaryRef.current(note, cmds, isApproved, extras), 5000);
+      }
     }
   }, [noteId, isAuthor, isNoteEditable]);
+  saveSummaryRef.current = saveSummaryToCache;
 
   // Resetting the gate when the note becomes editable again (post-Amend, or
   // the user re-loads onto a fresh note in the same iframe). isNoteEditable
@@ -1557,7 +1582,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     }
 
     try {
-      const res = await fetch(`${API_BASE}/generate-summary`, {
+      const res = await fetchWithRetry(`${API_BASE}/generate-summary`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1574,7 +1599,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
             gender: patientGender || '',
           },
         }),
-      });
+      }, { onRetry: (attempt, err) => logEvent('GENERATE_RETRY', { attempt, error: err.message }) });
       const data = await res.json();
       if (data.error) {
         setError(data.error);
@@ -2152,6 +2177,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       selected: true,
       section_key: 'appointments',
       already_documented: false,
+      _provider_added: true,
     }]);
   }, [canEdit]);
 
@@ -3667,6 +3693,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   const progressPct = Math.max(((progressIndex + 1) / TOTAL_PROGRESS_STEPS) * 100, 5);
 
   return html`
+    <${SaveStatusContext.Provider} value=${saveStatus}>
     <div class=${`summary-container${approved ? ' summary-container--finalized' : ''}${readOnlyReason === 'locked' ? ' summary-container--readonly' : ''}${!isAuthor ? ' summary-container--readonly-viewer' : ''}`}>
       ${isNoteEditable && wasFinalized && html`
         <div class=${`summary-status-pill summary-status-pill--${approved ? 'finalized' : 'amending'}`} role="status" aria-live="polite">
@@ -4107,5 +4134,6 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         </div>
       `}
     </div>
+    <//>
   `;
 }

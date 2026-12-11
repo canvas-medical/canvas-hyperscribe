@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -21,10 +22,7 @@ function renderBoldMarkers(text) {
 export function HistoryReviewRow({ command, commandIndex, onEdit, readOnly, textareaRows, onEditingChange }) {
   const sections = (command.data && command.data.sections) || [];
   const [editing, setEditing] = useState(false);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const containerRef = useRef(null);
   const [drafts, setDrafts] = useState(sections.map(s => s.text || ''));
   const firstRef = useRef(null);
 
@@ -41,21 +39,24 @@ export function HistoryReviewRow({ command, commandIndex, onEdit, readOnly, text
   const handleSave = () => {
     const updated = sections.map((s, i) => ({ ...s, text: drafts[i] || '' }));
     onEdit(commandIndex, { sections: updated });
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    setDrafts(sections.map(s => s.text || ''));
+  const { flush, dirty } = useAutosave(drafts, handleSave, { active: editing && !readOnly });
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending.
+  const close = () => {
+    flush();
     setEditing(false);
   };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') handleCancel();
-  };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   if (editing && !readOnly) {
     return html`
-      <div class="history-review-row editing" data-edit-key=${commandIndex}>
+      <div class="history-review-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
         ${sections.map((s, i) => html`
           <div class="history-subsection" key=${s.key}>
             <div class="history-subsection-title">${s.title}</div>
@@ -69,14 +70,10 @@ export function HistoryReviewRow({ command, commandIndex, onEdit, readOnly, text
                 next[i] = e.target.value;
                 setDrafts(next);
               }}
-              onKeyDown=${handleKeyDown}
             />
           </div>
         `)}
-        <div class="questionnaire-form-actions">
-          <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-          <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-        </div>
+        <${SaveStatus} dirty=${dirty} />
       </div>
     `;
   }

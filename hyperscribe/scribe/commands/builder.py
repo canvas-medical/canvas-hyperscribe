@@ -396,7 +396,7 @@ def build_effects(
     is emitted inline); kept in the signature so the legacy ``/insert-metadata``
     pathway continues to be a no-op without requiring a separate route change.
     """
-    built: list[tuple[CommandParser, _BaseCommand, dict[str, Any]]] = []
+    built: list[tuple[CommandParser, _BaseCommand, dict[str, Any], Effect]] = []
     build_errors: list[dict[str, Any]] = []
     for proposal in proposals:
         command_type = proposal.get("command_type", "")
@@ -410,6 +410,10 @@ def build_effects(
         display = _BUILD_ERROR_LABELS.get(command_type) or (proposal.get("display") or "")[:80]
         try:
             command = builder.build(proposal.get("data", {}), note_uuid, str(uuid.uuid4()))
+            # Originate validates against the database (e.g. lab tests), so it can
+            # fail too. Inside the try, that fails this command alone with an error
+            # the provider sees, instead of aborting the whole insert.
+            originate = command.originate()
         except ValidationError as exc:
             build_errors.append(
                 {
@@ -441,23 +445,21 @@ def build_effects(
                 }
             )
             continue
-        built.append((builder, command, proposal))
+        built.append((builder, command, proposal, originate))
 
     if not built:
         return [], [], [], build_errors
 
-    effects: list[Effect] = []
-    for _, command, _ in built:
-        effects.append(command.originate())
+    effects: list[Effect] = [originate for _, _, _, originate in built]
 
-    for builder, command, proposal in built:
+    for builder, command, proposal, _ in built:
         meta = builder.pending_metadata(command, proposal, feature_flags)
         if not meta:
             continue
         for key, value in (meta.get("metadata") or {}).items():
             effects.append(_build_unvalidated_metadata_effect(command, key, value))
 
-    for builder, command, proposal in built:
+    for builder, command, proposal, _ in built:
         effects.extend(builder.post_originate_effects(command, proposal))
 
     attempted = [
@@ -466,7 +468,7 @@ def build_effects(
             "command_type": builder.command_type,
             "display": (proposal.get("display") or "")[:80],
         }
-        for builder, command, proposal in built
+        for builder, command, proposal, _ in built
     ]
 
     return effects, [], attempted, build_errors

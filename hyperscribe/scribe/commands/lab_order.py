@@ -21,7 +21,9 @@ class LabOrderParser(CommandParser):
     def build(self, data: dict[str, Any], note_uuid: str, command_uuid: str) -> _BaseCommand:
         return LabOrderCommand(
             lab_partner=data.get("lab_partner") or None,
-            tests_order_codes=data.get("tests_order_codes") or [],
+            # The SDK checks the count of matching tests against the list length,
+            # so a repeated code fails originate even though every test exists.
+            tests_order_codes=list(dict.fromkeys(data.get("tests_order_codes") or [])),
             diagnosis_codes=data.get("diagnosis_codes") or [],
             fasting_required=bool(data.get("fasting_required")),
             comment=(data.get("comment") or "")[:128] or None,

@@ -61,3 +61,11 @@ def test_build_empty() -> None:
         note_uuid="note-uuid",
         command_uuid="cmd-uuid",
     )
+
+
+def test_build_drops_repeated_test_codes() -> None:
+    parser = LabOrderParser()
+    with patch("hyperscribe.scribe.commands.lab_order.LabOrderCommand") as mock_cmd:
+        parser.build({"tests_order_codes": ["CBC", "BMP", "CBC"]}, "note-uuid", "cmd-uuid")
+
+    assert mock_cmd.call_args.kwargs["tests_order_codes"] == ["CBC", "BMP"]

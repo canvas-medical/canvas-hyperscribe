@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -77,10 +78,6 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
     onEditingChange?.(`${commandIndex}:code`, editingCode && !readOnly);
     return () => onEditingChange?.(`${commandIndex}:code`, false);
   }, [editingCode, commandIndex, readOnly]);
-  useEffect(() => {
-    onEditingChange?.(`${commandIndex}:text`, editingText);
-    return () => onEditingChange?.(`${commandIndex}:text`, false);
-  }, [editingText, commandIndex]);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -289,15 +286,24 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
       rejected: false,
     };
     onEdit(commandIndex, newData, 'diagnose');
-    setEditingText(false);
   };
 
-  const handleCancelAssessment = () => {
-    setAssessment(data.today_assessment || '');
-    setBackground(data.background || '');
-    setShowBackground((data.background || '').length > 0);
+  const textValid = assessment.length <= 2048 && background.length <= 2048;
+  const { flush: flushText, dirty: textDirty } = useAutosave(
+    [assessment, background], handleSaveAssessment, { active: editingText && !readOnly, valid: textValid },
+  );
+  useEffect(() => {
+    onEditingChange?.(`${commandIndex}:text`, textDirty);
+    return () => onEditingChange?.(`${commandIndex}:text`, false);
+  }, [textDirty, commandIndex]);
+  const editAreaRef = useRef(null);
+  // Edits are already saved; closing sends anything pending. Over the limit stays open.
+  const closeText = () => {
+    if (!textValid) return;
+    flushText();
     setEditingText(false);
   };
+  useCloseOnOutside(editAreaRef, editingText && !readOnly, closeText);
 
   const handleKeyDown = (e) => {
     // Escape closes the "Change" picker on an already-coded card (restoring the
@@ -307,12 +313,6 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
       setEditingCode(false);
       setResults([]);
       setQuery('');
-    }
-  };
-
-  const handleTextKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      handleCancelAssessment();
     }
   };
 
@@ -504,7 +504,7 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
       `}
 
       ${editingText && !readOnly && html`
-        <div class="diagnose-edit-area editing">
+        <div class="diagnose-edit-area editing" ref=${editAreaRef}>
           ${showBackground
             ? html`
               <div class="diagnose-field">
@@ -516,7 +516,6 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
                   maxLength=${2048}
                   value=${background}
                   onInput=${(e) => setBackground(e.target.value)}
-                  onKeyDown=${handleTextKeyDown}
                 />
                 <div class="diagnose-bg-footer">
                   <span class="diagnose-bg-help">Carries forward to future notes</span>
@@ -538,14 +537,10 @@ export function DiagnoseRow({ command, commandIndex, onEdit, onMoveToPlan, readO
               maxLength=${2048}
               value=${assessment}
               onInput=${(e) => setAssessment(e.target.value)}
-              onKeyDown=${handleTextKeyDown}
             />
             <div class="char-counter${assessment.length > 1900 ? assessment.length > 2048 ? ' over-limit' : ' near-limit' : ''}"><span class="cc-num">${assessment.length}</span> / 2048</div>
           </div>
-          <div class="command-row-actions">
-            <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancelAssessment}>Cancel</button>
-            <button type="button" class="form-btn form-btn-save" disabled=${assessment.length > 2048 || background.length > 2048} onClick=${handleSaveAssessment}>Save</button>
-          </div>
+          <${SaveStatus} dirty=${textDirty} valid=${textValid} />
         </div>
       `}
     </div>

@@ -3036,17 +3036,24 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
             for row in Command.objects.filter(
                 id__in=uuids,
                 note__id=note_uuid,
-            ).values("id", "anchor_object_type", "anchor_object_dbid")
+            ).values("id", "anchor_object_type", "anchor_object_dbid", "state")
         }
+        # A command can exist on the note and still be missing from its body: a later
+        # note save can overwrite the body with a stale copy, and the note then opens
+        # blank. Removed (entered_in_error) commands are not expected in the body.
+        note = Note.objects.only("body").filter(id=note_uuid).first()
+        body_text = json.dumps(note.body) if note else ""
         verified: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         for a in attempted:
             row = cmd_rows.get(a["command_uuid"])
-            if row and row["anchor_object_dbid"]:
-                verified.append(a)
-            else:
+            if not (row and row["anchor_object_dbid"]):
                 reason = "no_anchor" if row else "not_found"
                 failed.append({**a, "reason": reason})
+            elif row.get("state") != "entered_in_error" and a["command_uuid"] not in body_text:
+                failed.append({**a, "reason": "not_in_body"})
+            else:
+                verified.append(a)
 
         # HIPAA: ``display`` is intentionally omitted - it carries free-text
         # clinical narrative for many command types. The audit retains the

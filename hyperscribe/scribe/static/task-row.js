@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -23,10 +24,8 @@ function addDays(days) {
 
 export function TaskRow({ command, commandIndex, onEdit, onDelete, assignees, readOnly, onEditingChange }) {
   const [editing, setEditing] = useState(!command.display);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
+  const createdEmpty = useRef(!command.display);
+  const containerRef = useRef(null);
   const [title, setTitle] = useState(command.data.title || '');
   const [dueDate, setDueDate] = useState(command.data.due_date || '');
   const [assignTo, setAssignTo] = useState(command.data.assign_to || null);
@@ -58,25 +57,30 @@ export function TaskRow({ command, commandIndex, onEdit, onDelete, assignees, re
       labels: selectedLabels.length > 0 ? selectedLabels : null,
       comment: comment.trim() || null,
     });
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    if (!command.display) {
+  const valid = !!title.trim();
+  const { flush, dirty } = useAutosave(
+    [title, dueDate, assignTo, selectedLabels, comment],
+    handleSave, { active: editing && !readOnly, valid },
+  );
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+
+  // Edits are already saved; closing sends anything pending. A row added and left
+  // empty goes away; an invalid one stays open so nothing typed is lost.
+  const close = () => {
+    if (createdEmpty.current && !title.trim() && !comment.trim()) {
       onDelete(commandIndex);
       return;
     }
-    setTitle(command.data.title || '');
-    setDueDate(command.data.due_date || '');
-    setAssignTo(command.data.assign_to || null);
-    setSelectedLabels(command.data.labels || []);
-    setComment(command.data.comment || '');
+    if (!valid) return;
+    flush();
     setEditing(false);
   };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') handleCancel();
-  };
+  useCloseOnOutside(containerRef, editing && !readOnly, close);
 
   const handleAssigneeChange = (e) => {
     const val = e.target.value;
@@ -106,7 +110,7 @@ export function TaskRow({ command, commandIndex, onEdit, onDelete, assignees, re
 
   if (editing && !readOnly) {
     return html`
-      <div class="task-row editing" data-edit-key=${commandIndex} onKeyDown=${handleKeyDown}>
+      <div class="task-row editing" data-edit-key=${commandIndex} ref=${containerRef}>
         <div class="history-form">
           <div class="history-form-field">
             <label class="history-form-label">Task</label>
@@ -185,10 +189,7 @@ export function TaskRow({ command, commandIndex, onEdit, onDelete, assignees, re
               placeholder="Optional comment..."
             />
           </div>
-          <div class="questionnaire-form-actions">
-            <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-            <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-          </div>
+          <${SaveStatus} dirty=${dirty} valid=${valid} />
         </div>
       </div>
     `;

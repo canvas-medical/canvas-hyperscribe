@@ -1,6 +1,7 @@
 import { h, Fragment } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -43,12 +44,15 @@ export function CommandRow({ command, commandIndex, onEdit, onDelete, readOnly, 
     && !NON_DICTATABLE_SECTIONS.has(command.section_key),
   );
   const dictating = canDictate && dictation.activeField === commandIndex;
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
   const [value, setValue] = useState(field ? (command.data[field] || '') : '');
   const textareaRef = useRef(null);
+  const rowRef = useRef(null);
+  const createdEmpty = useRef(isNew);
+  const { flush, dirty } = useAutosave({ value }, (d) => onEdit(commandIndex, { ...command.data, [field]: d.value }), { active: editing && !readOnly });
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
 
   useEffect(() => {
     if (editing && textareaRef.current) {
@@ -61,41 +65,28 @@ export function CommandRow({ command, commandIndex, onEdit, onDelete, readOnly, 
     setEditing(true);
   };
 
-  const handleSave = () => {
-    onEdit(commandIndex, { ...command.data, [field]: value });
-    setEditing(false);
-  };
-
-  const handleCancel = () => {
-    if (isNew) {
+  // Edits are already saved; closing sends anything pending. A row added and left empty goes away.
+  const close = () => {
+    if (createdEmpty.current && onDelete && !value.trim()) {
       onDelete(commandIndex);
       return;
     }
-    setValue(field ? (command.data[field] || '') : '');
+    flush();
     setEditing(false);
   };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') {
-      handleCancel();
-    }
-  };
+  useCloseOnOutside(rowRef, editing && !readOnly, close);
 
   if (editing && !readOnly) {
     return html`
-      <div class="command-row editing" data-edit-key=${commandIndex}>
+      <div class="command-row editing" data-edit-key=${commandIndex} ref=${rowRef}>
         <textarea
           ref=${textareaRef}
           class="command-row-textarea"
           rows=${command.command_type === 'hpi' ? 10 : undefined}
           value=${value}
           onInput=${(e) => setValue(e.target.value)}
-          onKeyDown=${handleKeyDown}
         />
-        <div class="command-row-actions">
-          <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-          <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-        </div>
+        <${SaveStatus} dirty=${dirty} />
       </div>
     `;
   }

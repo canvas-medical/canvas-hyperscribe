@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useEffect, useRef, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import { CommandRow } from '/plugin-io/api/hyperscribe/scribe/static/command-row.js';
 import { AllergyRow } from '/plugin-io/api/hyperscribe/scribe/static/allergy-row.js';
 import { MedicationRow } from '/plugin-io/api/hyperscribe/scribe/static/medication-row.js';
@@ -509,10 +510,6 @@ function dismissedKeyDown(onRestore) {
 function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingChange }) {
   const data = command.data || {};
   const [editing, setEditing] = useState(false);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
   const [narrative, setNarrative] = useState(data.narrative || '');
   const [background, setBackground] = useState(data.background || '');
   // Whether the Background field is shown in edit mode. True when there's
@@ -549,15 +546,22 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
 
   const handleSave = () => {
     onEdit(commandIndex, { ...data, narrative, background }, 'assess');
-    setEditing(false);
   };
 
-  const handleCancel = () => {
-    setNarrative(data.narrative || '');
-    setBackground(data.background || '');
-    setShowBackground((data.background || '').length > 0);
+  const valid = narrative.length <= 2048 && background.length <= 2048;
+  const { flush, dirty } = useAutosave([narrative, background], handleSave, { active: editing && !readOnly, valid });
+  useEffect(() => {
+    onEditingChange?.(commandIndex, dirty);
+    return () => onEditingChange?.(commandIndex, false);
+  }, [dirty, commandIndex]);
+  const editRef = useRef(null);
+  // Edits are already saved; closing sends anything pending. Over the limit stays open.
+  const close = () => {
+    if (!valid) return;
+    flush();
     setEditing(false);
   };
+  useCloseOnOutside(editRef, editing && !readOnly, close);
 
   const handleAddBackground = () => {
     addedBgRef.current = true;
@@ -565,9 +569,8 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
   };
 
   if (editing && !readOnly) {
-    const saveDisabled = narrative.length > 2048 || background.length > 2048;
     return html`
-      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex}>
+      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex} ref=${editRef}>
         ${showBackground
           ? html`
             <div class="diagnose-field">
@@ -579,7 +582,6 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
                 maxLength=${2048}
                 value=${background}
                 onInput=${(e) => setBackground(e.target.value)}
-                onKeyDown=${(e) => e.key === 'Escape' && handleCancel()}
               />
               <div class="diagnose-bg-footer">
                 <span class="diagnose-bg-help">Carries forward to future notes</span>
@@ -601,14 +603,10 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
             maxLength=${2048}
             value=${narrative}
             onInput=${(e) => setNarrative(e.target.value)}
-            onKeyDown=${(e) => e.key === 'Escape' && handleCancel()}
           />
           <div class="char-counter${narrative.length > 1900 ? narrative.length > 2048 ? ' over-limit' : ' near-limit' : ''}"><span class="cc-num">${narrative.length}</span> / 2048</div>
         </div>
-        <div class="command-row-actions">
-          <button type="button" class="form-btn form-btn-cancel" onClick=${handleCancel}>Cancel</button>
-          <button type="button" class="form-btn form-btn-save" disabled=${saveDisabled} onClick=${handleSave}>Save</button>
-        </div>
+        <${SaveStatus} dirty=${dirty} valid=${valid} />
       </div>
     `;
   }
@@ -843,22 +841,25 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
             const apptCmds = (cmds || []).filter(e => e.command.command_type === 'plan');
             const apptPlaceholder = { command_type: 'plan', section_key: 'appointments', display: '', selected: true, already_documented: false, data: { narrative: '' } };
             if (readOnly && apptCmds.length === 0) return null;
+            const apptRows = apptCmds.length === 0 && !readOnly && onAddAppointment
+              ? [{ command: apptPlaceholder, index: 'appointments_placeholder', placeholder: true }]
+              : apptCmds;
             return html`
               <div class="subsection" key=${s.key}>
                 <div class="subsection-title" data-section-title>Wrap Up</div>
-                ${apptCmds.map(entry => {
-                  const apptRowReadOnly = rowLocked(entry.command, readOnly, isAmending);
-                  const showRemove = !readOnly && !entry.command.already_documented && !entry.command._adding;
+                ${apptRows.map((entry, i) => {
+                  const apptRowReadOnly = !entry.placeholder && rowLocked(entry.command, readOnly, isAmending);
+                  const showRemove = !entry.placeholder && !readOnly && !entry.command.already_documented && !entry.command._adding;
                   // recommendation-block flex → content left, remove-X pinned upper-right,
                   // matching every other card.
                   return html`
-                    <div class=${`content-block recommendation-block rec-narrative${apptRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+                    <div class=${`content-block recommendation-block rec-narrative${apptRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${`appt-${i}`}>
                       ${apptRowReadOnly && entry.command.already_documented && ICON_LOCK}
                       <div class="recommendation-content">
                         <${CommandRow}
                           command=${entry.command}
                           commandIndex=${entry.index}
-                          onEdit=${onEditCommand}
+                          onEdit=${entry.placeholder ? (_, data) => onAddAppointment(data) : onEditCommand}
                           readOnly=${apptRowReadOnly}
                           onEditingChange=${onEditingChange}
                         />
@@ -867,17 +868,6 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                     </div>
                   `;
                 })}
-                ${apptCmds.length === 0 && !readOnly && onAddAppointment && html`
-                  <div class="content-block rec-narrative">
-                    <${CommandRow}
-                      command=${apptPlaceholder}
-                      commandIndex="appointments_placeholder"
-                      onEdit=${(_, data) => onAddAppointment(data)}
-                      readOnly=${false}
-                      onEditingChange=${onEditingChange}
-                    />
-                  </div>
-                `}
               </div>
             `;
           }

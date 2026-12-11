@@ -8,9 +8,9 @@ export function unsavedEditsMessage(count, labels = []) {
   const noun = count === 1 ? 'edit' : 'edits';
   const names = [...new Set(labels.filter(Boolean))];
   if (names.length === 0) {
-    return `${count} unsaved ${noun} — save or cancel to continue.`;
+    return `${count} unsaved ${noun} — finish editing to continue.`;
   }
-  return `${count} unsaved ${noun}: ${names.join(', ')} — save or cancel to continue.`;
+  return `${count} unsaved ${noun}: ${names.join(', ')} — finish editing to continue.`;
 }
 
 // The open editors, top to bottom. Keys are an index (3), an index plus a field

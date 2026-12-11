@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -186,11 +187,6 @@ export function ExamSectionsRow({
   const focusNew = useRef(false);
 
   useEffect(() => {
-    onEditingChange && onEditingChange(commandIndex, editing);
-    return () => onEditingChange && onEditingChange(commandIndex, false);
-  }, [editing, commandIndex]);
-
-  useEffect(() => {
     if (!editing) {
       setDraft(seed());
       setRemoved(!!(command.data && command.data.template_removed));
@@ -275,15 +271,20 @@ export function ExamSectionsRow({
     onEdit(commandIndex, data);
   };
 
-  const handleSave = () => { reqSeq.current++; persist(draft); setEditing(false); };
-  const handleCancel = () => {
-    reqSeq.current++;
-    setDraft(seed());
-    setRemoved(!!(command.data && command.data.template_removed));
-    setMergeRefs(null);
-    setMergeError(null);
+  // Held while a merge or carry-forward is in flight; saved once it lands.
+  const { flush, dirty } = useAutosave([draft, removed, mergeRefs], () => persist(draft), { active: editing && !readOnly, valid: !busy });
+  useEffect(() => {
+    onEditingChange && onEditingChange(commandIndex, dirty);
+    return () => onEditingChange && onEditingChange(commandIndex, false);
+  }, [dirty, commandIndex]);
+  const editRef = useRef(null);
+  // Edits are already saved; closing sends anything pending. Stays open mid-merge.
+  const close = () => {
+    if (busy) return;
+    flush();
     setEditing(false);
   };
+  useCloseOnOutside(editRef, editing && !readOnly && !confirm, close);
 
   const updateText = (i, val) => setDraft(d => d.map((s, j) => (j === i ? { ...s, text: val } : s)));
   const updateTitle = (i, val) => setDraft(d => d.map((s, j) => (j === i ? { ...s, title: val } : s)));
@@ -372,7 +373,7 @@ export function ExamSectionsRow({
   // ── EDIT ──
   // The `editing` class suppresses the app's .content-block:hover grey.
   return html`
-    <div class="exam-edit editing" data-edit-key=${commandIndex}>
+    <div class="exam-edit editing" data-edit-key=${commandIndex} ref=${editRef}>
       <div class="exam-toolbar">
         <span class="exam-dropdown">
           <button type="button" class="exam-action-btn" disabled=${busy} onClick=${(e) => { e.stopPropagation(); setMenuOpen(o => !o); }} title="Apply a configured visit template">
@@ -443,10 +444,7 @@ export function ExamSectionsRow({
         <button type="button" class="exam-add-btn" onClick=${addSystem}>+ Add system</button>
       </div>
 
-      <div class="exam-actions">
-        <button type="button" class="form-btn form-btn-cancel" disabled=${busy} onClick=${handleCancel}>Cancel</button>
-        <button type="button" class="form-btn form-btn-save" disabled=${busy} onClick=${handleSave}>Save</button>
-      </div>
+      <${SaveStatus} dirty=${dirty} />
 
       ${confirm && html`
         <div class="exam-confirm-overlay" onClick=${() => setConfirm(null)}>

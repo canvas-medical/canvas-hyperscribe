@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useCallback, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useFormAutosave, useAutosaveRow, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 
 const html = htm.bind(h);
 
@@ -79,7 +80,7 @@ function SearchField({ label, placeholder, endpoint, onSelect, initialDisplay })
   `;
 }
 
-function FamilyHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel, isNew }) {
+function FamilyHistoryForm({ command, commandIndex, onEdit, onStatus }) {
   const [condition, setCondition] = useState(command.data.condition_display || '');
   const [conditionCode, setConditionCode] = useState(command.data.condition_code || null);
   const [relative, setRelative] = useState(command.data.relative || '');
@@ -96,6 +97,9 @@ function FamilyHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel, 
       note: comment || null,
     }, 'familyHistory');
   };
+  const valid = !!condition.trim();
+  const empty = !condition.trim() && !comment.trim();
+  const dirty = useFormAutosave([condition, conditionCode, relative, relativeCode, comment], handleSave, { valid, empty, onStatus });
 
   return html`
     <div class="history-form">
@@ -125,15 +129,12 @@ function FamilyHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel, 
           placeholder="Optional notes..."
         />
       </div>
-      <div class="questionnaire-form-actions">
-        <button type="button" class="form-btn form-btn-cancel" onClick=${onCancel}>Cancel</button>
-        <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-      </div>
+      <${SaveStatus} dirty=${dirty} valid=${valid} />
     </div>
   `;
 }
 
-function MedicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel, isNew }) {
+function MedicalHistoryForm({ command, commandIndex, onEdit, onStatus }) {
   const [condition, setCondition] = useState(command.data.past_medical_history || '');
   const [conditionCode, setConditionCode] = useState(command.data.condition_code || null);
   const [startDate, setStartDate] = useState(command.data.approximate_start_date || '');
@@ -150,6 +151,9 @@ function MedicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel,
       comments: comment || null,
     }, 'medicalHistory');
   };
+  const valid = !!condition.trim();
+  const empty = !condition.trim() && !comment.trim();
+  const dirty = useFormAutosave([condition, conditionCode, startDate, endDate, comment], handleSave, { valid, empty, onStatus });
 
   return html`
     <div class="history-form">
@@ -181,15 +185,12 @@ function MedicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel,
           placeholder="Optional notes..."
         />
       </div>
-      <div class="questionnaire-form-actions">
-        <button type="button" class="form-btn form-btn-cancel" onClick=${onCancel}>Cancel</button>
-        <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-      </div>
+      <${SaveStatus} dirty=${dirty} valid=${valid} />
     </div>
   `;
 }
 
-function SurgicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel, isNew }) {
+function SurgicalHistoryForm({ command, commandIndex, onEdit, onStatus }) {
   const [procedure, setProcedure] = useState(command.data.procedure_display || '');
   const [procedureCode, setProcedureCode] = useState(command.data.procedure_code || null);
   const [date, setDate] = useState(command.data.approximate_date || '');
@@ -204,6 +205,9 @@ function SurgicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel
       comment: comment || null,
     }, 'surgicalHistory');
   };
+  const valid = !!procedure.trim();
+  const empty = !procedure.trim() && !comment.trim();
+  const dirty = useFormAutosave([procedure, procedureCode, date, comment], handleSave, { valid, empty, onStatus });
 
   return html`
     <div class="history-form">
@@ -229,10 +233,7 @@ function SurgicalHistoryForm({ command, commandIndex, onEdit, onDelete, onCancel
           placeholder="Optional notes..."
         />
       </div>
-      <div class="questionnaire-form-actions">
-        <button type="button" class="form-btn form-btn-cancel" onClick=${onCancel}>Cancel</button>
-        <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
-      </div>
+      <${SaveStatus} dirty=${dirty} valid=${valid} />
     </div>
   `;
 }
@@ -250,38 +251,20 @@ const BADGE_LABELS = {
 };
 
 export function HistoryEntryRow({ command, commandIndex, onEdit, onDelete, readOnly, onEditingChange }) {
-  const isNew = !command.display;
-  const [editing, setEditing] = useState(isNew);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
-
-  const handleCancel = () => {
-    if (isNew) {
-      onDelete(commandIndex);
-      return;
-    }
-    setEditing(false);
-  };
-
-  const handleEdit = (index, data, type) => {
-    onEdit(index, data, type);
-    setEditing(false);
-  };
+  const { editing, setEditing, ref, setStatus } = useAutosaveRow({
+    editKey: commandIndex, isNew: !command.display, readOnly, onEditingChange, onDelete,
+  });
 
   if (editing && !readOnly) {
     const FormComponent = FORM_COMPONENTS[command.command_type];
     if (!FormComponent) return null;
     return html`
-      <div class="order-row editing" data-edit-key=${commandIndex} onKeyDown=${(e) => e.key === 'Escape' && handleCancel()}>
+      <div class="order-row editing" data-edit-key=${commandIndex} ref=${ref}>
         <${FormComponent}
           command=${command}
           commandIndex=${commandIndex}
-          onEdit=${handleEdit}
-          onDelete=${onDelete}
-          onCancel=${handleCancel}
-          isNew=${isNew}
+          onEdit=${onEdit}
+          onStatus=${setStatus}
         />
       </div>
     `;

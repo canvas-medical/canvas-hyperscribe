@@ -1,6 +1,7 @@
 import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useCallback, useEffect } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
+import { useFormAutosave, useAutosaveRow, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import {
   TYPE_TEXT,
   TYPE_INTEGER,
@@ -89,7 +90,7 @@ function QuestionnaireSearch({ onSelect }) {
   `;
 }
 
-function QuestionnaireForm({ command, commandIndex, onEdit, onDelete, onCancel, noteId, canFill, fillEnabled = true }) {
+function QuestionnaireForm({ command, commandIndex, onEdit, onStatus, noteId, canFill, fillEnabled = true }) {
   const [loading, setLoading] = useState(false);
   // Mirrors the server's outcome: idle | busy | filled | abstained | no_transcript | failed.
   // Seeded from the command so an automatic fill that abstained is still reported when the
@@ -231,6 +232,7 @@ function QuestionnaireForm({ command, commandIndex, onEdit, onDelete, onCancel, 
       questions: questionnaire.questions,
     }, 'questionnaire');
   };
+  const dirty = useFormAutosave(questionnaire, handleSave, { valid: !!questionnaire, empty: !questionnaire, onStatus });
 
   if (!questionnaire) {
     return html`
@@ -369,8 +371,7 @@ function QuestionnaireForm({ command, commandIndex, onEdit, onDelete, onCancel, 
             <button type="button" class="q-undo" onClick=${handleClearDrafted}>Clear responses</button>
           `}
         </span>`}
-        <button type="button" class="form-btn form-btn-cancel" onClick=${onCancel}>Cancel</button>
-        <button type="button" class="form-btn form-btn-save" onClick=${handleSave}>Save</button>
+        <${SaveStatus} dirty=${dirty} />
       </div>
     </div>
   `;
@@ -414,35 +415,18 @@ function renderResponse(q) {
 }
 
 export function QuestionnaireRow({ command, commandIndex, onEdit, onDelete, readOnly, onEditingChange, noteId, canFill, fillEnabled = true }) {
-  const isNew = !command.display;
-  const [editing, setEditing] = useState(isNew);
-  useEffect(() => {
-    onEditingChange?.(commandIndex, editing);
-    return () => onEditingChange?.(commandIndex, false);
-  }, [editing, commandIndex]);
-
-  const handleCancel = () => {
-    if (isNew) {
-      onDelete(commandIndex);
-      return;
-    }
-    setEditing(false);
-  };
-
-  const handleEdit = (index, data, type) => {
-    onEdit(index, data, type);
-    setEditing(false);
-  };
+  const { editing, setEditing, ref, setStatus } = useAutosaveRow({
+    editKey: commandIndex, isNew: !command.display, readOnly, onEditingChange, onDelete,
+  });
 
   if (editing && !readOnly) {
     return html`
-      <div class="order-row editing" data-edit-key=${commandIndex} onKeyDown=${(e) => e.key === 'Escape' && handleCancel()}>
+      <div class="order-row editing" data-edit-key=${commandIndex} ref=${ref}>
         <${QuestionnaireForm}
           command=${command}
           commandIndex=${commandIndex}
-          onEdit=${handleEdit}
-          onDelete=${onDelete}
-          onCancel=${handleCancel}
+          onEdit=${onEdit}
+          onStatus=${setStatus}
           noteId=${noteId}
           canFill=${!!canFill}
           fillEnabled=${fillEnabled !== false}

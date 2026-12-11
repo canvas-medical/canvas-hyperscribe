@@ -116,3 +116,19 @@ test('merging against the pre-fill snapshot loses the answers, which is the bug'
   assert.equal(card.data.questions[0].responses[1].proposed, undefined,
     'merging the stale snapshot yields a card with no drafted answer');
 });
+
+test('keeps a provider-typed Wrap Up plan when generation lands', () => {
+  const typed = { command_type: 'plan', section_key: 'appointments', display: 'CBT', data: { narrative: 'CBT' }, _provider_added: true };
+  const generated = [{ command_type: 'plan', section_key: 'appointments', display: 'Follow up', data: { narrative: 'Follow up' } }];
+
+  const merged = mergeGeneratedCommands([typed], generated);
+
+  assert.deepEqual(merged.map(c => c.display), ['Follow up', 'CBT']);
+});
+
+test('still replaces a previously generated Wrap Up plan', () => {
+  const old = { command_type: 'plan', section_key: 'appointments', display: 'Old', data: { narrative: 'Old' } };
+  const generated = [{ command_type: 'plan', section_key: 'appointments', display: 'New', data: { narrative: 'New' } }];
+
+  assert.deepEqual(mergeGeneratedCommands([old], generated).map(c => c.display), ['New']);
+});
