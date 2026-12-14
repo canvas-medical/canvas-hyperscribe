@@ -283,7 +283,6 @@
     "KeyTextLLM",
     "MaxWorkers",
     "Modality",
-    "namespace_read_write_access_key",
     "NotionAPIKey",
     "NotionFeedbackDatabaseId",
     "ScribeBackend",
