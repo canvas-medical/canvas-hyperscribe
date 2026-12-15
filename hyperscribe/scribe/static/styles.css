@@ -679,8 +679,17 @@ h2 { margin-bottom: 4px; }
   align-items: center; margin-left: 12px; padding-top: 4px;
 }
 
-/* Hide outer actions when content is being edited (row has its own save/cancel) */
-.recommendation-block:has(.editing) > .recommendation-actions { display: none; }
+/* Hide outer actions while a card is open, unless they hold Add Now. Editors autosave and
+   have no Save that closes the card, so Add Now (with the card's other actions) sits under
+   the form, where Save used to be. */
+.recommendation-block:has(.editing) > .recommendation-actions:not(:has(.rec-btn-add-now)) { display: none; }
+.recommendation-block:has(.editing):has(> .recommendation-actions .rec-btn-add-now) { flex-wrap: wrap; }
+/* The content's flex: 1 has a zero basis, so it would share the first line with the actions
+   and shrink to nothing. A full-width basis keeps the form full width and pushes the actions under it. */
+.recommendation-block:has(.editing):has(> .recommendation-actions .rec-btn-add-now) > .recommendation-content { flex-basis: 100%; }
+.recommendation-block:has(.editing) > .recommendation-actions:has(.rec-btn-add-now) {
+  flex-basis: 100%; justify-content: flex-end; margin-left: 0; padding-top: 12px;
+}
 
 /* Already documented */
 .rec-documented-badge {
