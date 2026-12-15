@@ -17,10 +17,12 @@ condition headers to grounded, ranked code options.
 from __future__ import annotations
 
 from hyperscribe.libraries.canvas_science import CanvasScience
-from hyperscribe.scribe.commands.diagnosis_candidates import build_block_candidates, serialize_candidate
+from hyperscribe.scribe.commands.diagnosis_candidates import ScienceSearch, build_block_candidates, serialize_candidate
 
 
-def suggest_diagnoses(conditions: list[str]) -> dict[str, list[dict[str, str]]]:
+def suggest_diagnoses(
+    conditions: list[str], science_search: ScienceSearch | None = None
+) -> dict[str, list[dict[str, str]]]:
     """Return ``{condition_text: [ranked grounded code options]}``.
 
     Each option is grounded in a Canvas science-service search for the condition
@@ -37,7 +39,7 @@ def suggest_diagnoses(conditions: list[str]) -> dict[str, list[dict[str, str]]]:
             header=condition.strip(),
             nabla_for_block=[],
             chart=[],
-            science_search=CanvasScience.search_conditions,
+            science_search=science_search or CanvasScience.search_conditions,
         )
         result[condition] = [serialize_candidate(candidate) for candidate in block.candidates[:5]]
     return result

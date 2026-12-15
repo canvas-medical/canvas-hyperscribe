@@ -2,6 +2,7 @@ import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useEffect, useRef, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
 import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
+import { assessableConditions } from '/plugin-io/api/hyperscribe/scribe/static/utils/assessable-conditions.js';
 import { CommandRow } from '/plugin-io/api/hyperscribe/scribe/static/command-row.js';
 import { AllergyRow } from '/plugin-io/api/hyperscribe/scribe/static/allergy-row.js';
 import { MedicationRow } from '/plugin-io/api/hyperscribe/scribe/static/medication-row.js';
@@ -651,7 +652,7 @@ function AddConditionSearch({ onAdd, patientId }) {
     setLoadingConditions(true);
     fetch(`${API_BASE}/patient-conditions?patient_id=${encodeURIComponent(patientId)}`)
       .then(res => res.json())
-      .then(data => setExistingConditions(data.conditions || []))
+      .then(data => setExistingConditions(assessableConditions(data.conditions)))
       .catch(err => { console.error('Failed to fetch existing conditions:', err); setExistingConditions([]); })
       .finally(() => setLoadingConditions(false));
   }, [open, patientId]);

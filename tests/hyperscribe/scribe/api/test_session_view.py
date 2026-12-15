@@ -1493,8 +1493,9 @@ def test_load_active_patient_conditions_carries_system(mock_condition: MagicMock
 # --- /patient-conditions ---
 
 
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset())
 @patch("hyperscribe.scribe.api.session_view._load_active_patient_conditions")
-def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock) -> None:
+def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock, _retired: MagicMock) -> None:
     """The ``/patient-conditions`` endpoint and ``post_generate_summary`` must
     fetch the patient's active problem list through the same helper, so a
     schema change can't be visible to one and invisible to the other.
@@ -1528,9 +1529,42 @@ def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock) -> None
             "formatted_code": "E11.65",
             "display": "Type 2 DM w/ hyperglycemia",
             "system": "ICD-10",
+            "retired": False,
         }
     ]
     mock_load.assert_called_once_with("patient-key-1")
+
+
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset({"G20"}))
+@patch("hyperscribe.scribe.api.session_view._load_active_patient_conditions")
+def test_get_patient_conditions_marks_retired_codes(mock_load: MagicMock, _retired: MagicMock) -> None:
+    """A condition with a retired code is still listed, so it can be resolved or linked to an
+    order, but it is marked because it can't be assessed."""
+    from hyperscribe.scribe.commands.problem_list_match import ActivePatientCondition
+
+    mock_load.return_value = [
+        ActivePatientCondition(condition_id="c1", code="G20", display="Parkinson's disease", system="ICD-10"),
+        ActivePatientCondition(condition_id="c2", code="E1165", display="Type 2 DM", system="ICD-10"),
+    ]
+    view = _helper_instance()
+    view.request = SimpleNamespace(query_params={"patient_id": "patient-key-1"}, headers={}, body=b"")
+    data = json.loads(view.get_patient_conditions()[0].content)
+    assert [(c["condition_id"], c["retired"]) for c in data["conditions"]] == [("c1", True), ("c2", False)]
+
+
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset({"G20"}))
+@patch("hyperscribe.scribe.api.session_view.science_http")
+def test_get_search_diagnoses_leaves_out_retired_codes(mock_http: MagicMock, _retired: MagicMock) -> None:
+    mock_http.get_json.return_value.json.return_value = {
+        "results": [
+            {"icd10_code": "G20", "icd10_text": "Parkinson's disease", "score": 2},
+            {"icd10_code": "G20A1", "icd10_text": "Parkinson's disease without dyskinesia", "score": 1},
+        ]
+    }
+    view = _helper_instance()
+    view.request = SimpleNamespace(query_params={"query": "parkinson"}, headers={}, body=b"")
+    data = json.loads(view.get_search_diagnoses()[0].content)
+    assert [r["code"] for r in data["results"]] == ["G20A1"]
 
 
 def test_get_patient_conditions_missing_patient_id() -> None:

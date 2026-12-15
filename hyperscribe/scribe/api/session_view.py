@@ -69,6 +69,13 @@ from hyperscribe.scribe.commands.diagnosis_candidates import (
     PatientConditionSnapshot,
     chart_pool_options,
 )
+from hyperscribe.scribe.commands.retired_icd10 import (
+    is_retired,
+    retired_icd10_codes,
+    search_without_retired,
+    without_retired,
+    without_retired_codings,
+)
 from hyperscribe.scribe.commands.builder import (
     DIRECT_EDIT_SECTIONS,
     EDITABLE_AMEND_SECTIONS,
@@ -1715,6 +1722,10 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
 
         # ── Step 1: Generate normalized data ──
         _save_progress(note_id, 1, total, SUMMARY_STEPS[1])
+        # Retired ICD-10 codes are left out of every code Scribe suggests or drafts: Canvas
+        # refuses an Assess on one, and a Diagnose with one puts it on the chart and claim.
+        retired_codes = retired_icd10_codes()
+        search_conditions = search_without_retired(CanvasScience.search_conditions, retired_codes)
         section_conditions: dict[str, list[dict[str, Any]]] = {}
         normalized_observations: list[Observation] = []
         try:
@@ -1725,11 +1736,14 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
             # only on EXACT ICD-10 match, so the rewrite has to land before
             # _match_conditions_to_sections / split_plan_into_diagnoses run.
             patient_id_for_hint = str(data.get("patient_id", ""))
-            active_conditions = _load_active_patient_conditions(patient_id_for_hint)
+            active_conditions = without_retired(
+                _load_active_patient_conditions(patient_id_for_hint), retired_codes, lambda c: c.code
+            )
             normalized.conditions = prefer_patient_specific_codes(
                 normalized.conditions,
                 active_conditions,
             )
+            normalized.conditions = without_retired_codings(normalized.conditions, retired_codes)
             section_conditions = _match_conditions_to_sections(note, normalized.conditions)
             normalized_observations = normalized.observations
         except Exception:
@@ -1829,13 +1843,15 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
         # inactive) for selection/provenance, and the science service for the
         # fallback/unspecified-refinement lookups. ``note`` still drives the
         # active-only condition_id stamping (diagnose→assess flip eligibility).
-        chart_conditions = _load_patient_condition_history(str(data.get("patient_id", "")))
+        chart_conditions = without_retired(
+            _load_patient_condition_history(str(data.get("patient_id", ""))), retired_codes, lambda c: c.code
+        )
         commands_list, unmatched_conditions = split_plan_into_diagnoses(
             commands_list,
             section_conditions,
             note=note_for_split,
             chart_conditions=chart_conditions,
-            science_search=CanvasScience.search_conditions,
+            science_search=search_conditions,
         )
         prefill_diagnose_backgrounds(commands_list, note_uuid)
 
@@ -1946,7 +1962,7 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                     resolutions = resolve_uncoded_blocks(
                         uncoded_blocks,
                         lambda: make_llm_client(api_key),
-                        CanvasScience.search_conditions,
+                        search_conditions,
                         # The belt matches chart conditions on the block header by word
                         # overlap, so a symptom/synonym header leaves an already-charted
                         # diagnosis out of the pool and unreachable (KOALA-6439).
@@ -2256,7 +2272,9 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
             return [JSONResponse({"suggestions": {}}, status_code=HTTPStatus.OK)]
         try:
             # Grounded in the science service only — no LLM, no invented codes.
-            suggestions = suggest_diagnoses(conditions)
+            suggestions = suggest_diagnoses(
+                conditions, search_without_retired(CanvasScience.search_conditions, retired_icd10_codes())
+            )
         except Exception:
             log.exception("suggest_diagnoses failed")
             return [
@@ -3289,6 +3307,9 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
         if not patient_id:
             return [JSONResponse({"error": "patient_id is required"}, status_code=HTTPStatus.BAD_REQUEST)]
         active = _load_active_patient_conditions(patient_id)
+        retired = retired_icd10_codes()
+        # Retired codes stay listed (they can still be resolved or linked to an order) but are
+        # marked, because Canvas refuses an Assess on one.
         results = [
             {
                 "condition_id": a.condition_id,
@@ -3296,6 +3317,7 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                 "formatted_code": _format_icd10_code(a.code),
                 "display": a.display,
                 "system": a.system,
+                "retired": is_retired(a.code, retired),
             }
             for a in active
         ]
@@ -3402,7 +3424,11 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
         except Exception:
             log.exception("Diagnosis search failed")
             return [JSONResponse({"results": []}, status_code=HTTPStatus.OK)]
-        sorted_results = sorted(data.get("results", []), key=lambda r: r.get("score", 0), reverse=True)
+        sorted_results = without_retired(
+            sorted(data.get("results", []), key=lambda r: r.get("score", 0), reverse=True),
+            retired_icd10_codes(),
+            lambda r: r.get("icd10_code"),
+        )
         results = [
             {
                 "code": r["icd10_code"],

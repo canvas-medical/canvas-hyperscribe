@@ -15,6 +15,7 @@ import { FinishRecordingButton } from '/plugin-io/api/hyperscribe/scribe/static/
 import { canSignCharges, MAX_POINTERS, MAX_MODIFIERS } from '/plugin-io/api/hyperscribe/scribe/static/charge-matrix.js';
 import { unsavedEditsMessage, findOpenEditors, sectionTitleFor, scrollToEditor } from '/plugin-io/api/hyperscribe/scribe/static/utils/unsaved-edits.js';
 import { deriveDiagnoseAccepted } from '/plugin-io/api/hyperscribe/scribe/static/utils/diagnose-accepted.js';
+import { assessableConditions } from '/plugin-io/api/hyperscribe/scribe/static/utils/assessable-conditions.js';
 import { fetchWithRetry } from '/plugin-io/api/hyperscribe/scribe/static/utils/fetch-retry.js';
 import { SaveStatusContext } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import { phrasesStore, expandPhrases, withFillIns } from '/plugin-io/api/hyperscribe/scribe/static/utils/dot-phrases.js';
@@ -2946,7 +2947,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       );
       const condData = await condRes.json();
       const codeToMatch = new Map();
-      for (const pc of (condData.conditions || [])) {
+      for (const pc of assessableConditions(condData.conditions)) {
         codeToMatch.set((pc.code || '').replace('.', '').toUpperCase(), pc);
       }
       workingCommands = workingCommands.map(c => {
