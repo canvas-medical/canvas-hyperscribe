@@ -160,6 +160,8 @@ class Constants:
     # Opt-in switch for lab order recommendations as a whole. Blank/unset = off, so an
     # instance only gets them once someone has chosen to turn them on.
     SECRET_SCRIBE_LAB_RECOMMENDATIONS = "ScribeLabRecommendationsEnabled"
+    # Opt-in switch for imaging order recommendations. Blank/unset = off.
+    SECRET_SCRIBE_IMAGING_RECOMMENDATIONS = "ScribeImagingRecommendationsEnabled"
     SECRET_TRIAL_STAFFERS_LIST = "TrialStaffersList"
     # JSON credentials which take precedence over the secrets
     AWS_S3_CREDENTIALS_LOGS = "S3CredentialsLogs"

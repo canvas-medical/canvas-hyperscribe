@@ -155,6 +155,37 @@ class ReferRecommendationList(BaseModelLlmJson):
     )
 
 
+class ImagingRecommendation(BaseModelLlmJson):
+    study: str = Field(
+        description=(
+            "The study as the provider described it, including views, body part and side "
+            "(e.g. 'KUB X-ray, 3 views', 'Soft tissue ultrasound, left forearm')"
+        ),
+    )
+    keywords: str = Field(
+        description="Comma-separated search terms for the imaging catalog, most specific first (max 5)",
+    )
+    facility: str | None = Field(
+        default=None,
+        description="The imaging facility or center the provider named; null if none was named",
+    )
+    urgent: bool = Field(default=False, description="True only if the provider said the study is urgent or STAT")
+    indication: str | None = Field(
+        default=None,
+        description=(
+            "The condition or problem this study addresses, copied verbatim from the note's "
+            "problem/assessment name; null if the note does not state one"
+        ),
+    )
+
+
+class ImagingRecommendationList(BaseModelLlmJson):
+    orders: list[ImagingRecommendation] = Field(
+        default_factory=list,
+        description="List of imaging orders extracted from the clinical note",
+    )
+
+
 class ReconciliationClause(BaseModelLlmJson):
     text: str = Field(description="One clause of the row's final text")
     provenance: str = Field(

@@ -88,9 +88,9 @@ def link_referral_diagnoses(
     commands: list[dict[str, Any]],
     unmatched_conditions: list[dict[str, Any]],
 ) -> None:
-    """Attach a validated ICD-10 indication to each generic ``refer`` proposal, in place.
+    """Attach a validated ICD-10 indication to each ``refer`` and ``imaging_order`` proposal, in place.
 
-    Mutates ``recommendations``: for every ``refer`` proposal that has an
+    Mutates ``recommendations``: for every such proposal that has an
     ``indication`` but no ``diagnosis_codes`` yet, sets ``data["diagnosis_codes"]``,
     ``data["diagnosis_displays"]`` (the ICD-10 name), and ``data["diagnosis_formatted"]``
     to a single best-matched validated diagnosis. Leaves proposals untouched when no
@@ -100,7 +100,7 @@ def link_referral_diagnoses(
     unmatched_codes = _codes_from_unmatched_conditions(unmatched_conditions)
 
     for proposal in recommendations:
-        if proposal.get("command_type") != "refer":
+        if proposal.get("command_type") not in ("refer", "imaging_order"):
             continue
         data = proposal.get("data") or {}
         if data.get("diagnosis_codes"):

@@ -7117,7 +7117,7 @@ def test_delete_existing_commands_invalid_json() -> None:
     assert "Invalid JSON" in json.loads(result[0].content)["error"]
 
 
-@patch("hyperscribe.scribe.api.session_view.science_http")
+@patch("hyperscribe.scribe.contacts.science_http")
 def test_search_imaging_exception_log_does_not_leak_query_or_url(
     mock_science_http: MagicMock, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -7143,7 +7143,7 @@ def test_search_imaging_exception_log_does_not_leak_query_or_url(
     assert any("RuntimeError" in record.getMessage() for record in caplog.records)
 
 
-@patch("hyperscribe.scribe.api.session_view.science_http")
+@patch("hyperscribe.scribe.contacts.science_http")
 def test_search_imaging_url_encodes_query(mock_science_http: MagicMock) -> None:
     """Special characters in the typed imaging query must be URL-encoded so
     the upstream science request stays well-formed (no & / = injection)."""

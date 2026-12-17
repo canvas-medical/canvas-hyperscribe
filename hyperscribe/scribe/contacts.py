@@ -221,6 +221,32 @@ def search_imaging_centers(
     return merged
 
 
+def search_imaging_codes(query: str) -> list[dict[str, str]]:
+    """Search the science-service imaging catalog: ``[{"value", "display"}]``, best match first."""
+    if not query:
+        return []
+    try:
+        params = urlencode({"query": query, "limit": "25"})
+        resp = science_http.get_json(f"/parse-templates/imaging-reports/?{params}")
+        data = resp.json() or {}
+    except Exception as exc:
+        # Scrub query+URL from logs — the typed query may carry patient
+        # identifiers (HIPAA). Log only the exception class so ops sees
+        # the failure shape without the PHI-bearing context.
+        log.error("Imaging search failed: %s", exc.__class__.__name__)
+        return []
+    results = []
+    for r in data.get("results", []):
+        name = r.get("name")
+        if not name:
+            continue
+        code_system = r.get("code_system")
+        code = r.get("code")
+        display = f"{name} ({code_system}: {code})" if code_system or code else name
+        results.append({"value": code or name, "display": display})
+    return results
+
+
 def resolve_zip_codes(patient_id: str = "", note_id: str = "") -> list[str]:
     """Resolve zip codes from patient address or note location."""
     zip_codes: list[str] = []

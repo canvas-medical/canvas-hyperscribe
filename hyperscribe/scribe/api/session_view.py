@@ -7,7 +7,6 @@ import uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any, Callable, Union
-from urllib.parse import urlencode
 
 from canvas_sdk.v1.data.medication import Status
 from logger import log
@@ -103,6 +102,7 @@ from hyperscribe.scribe.commands.problem_list_match import (
     prefer_patient_specific_codes,
 )
 from hyperscribe.scribe.recommendations import (
+    imaging_recommendations_enabled,
     lab_aoe_enabled,
     lab_recommendations_enabled,
     make_llm_client,
@@ -136,6 +136,7 @@ from hyperscribe.scribe.recommendations.questionnaire_fill import (
 from hyperscribe.scribe.contacts import (
     resolve_zip_codes,
     search_imaging_centers,
+    search_imaging_codes,
     search_refer_providers,
 )
 
@@ -1885,6 +1886,9 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                     labs_enabled=lab_recommendations_enabled(
                         self.secrets.get(Constants.SECRET_SCRIBE_LAB_RECOMMENDATIONS)
                     ),
+                    imaging_enabled=imaging_recommendations_enabled(
+                        self.secrets.get(Constants.SECRET_SCRIBE_IMAGING_RECOMMENDATIONS)
+                    ),
                 )
                 annotate_duplicates(rec_proposals, note_uuid)
                 prefill_assess_backgrounds_for_proposals(rec_proposals, note_uuid)
@@ -2229,6 +2233,9 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
                 dispense_engine_enabled=dispense_engine_enabled,
                 aoe_enabled=lab_aoe_enabled(self.secrets.get(Constants.SECRET_SCRIBE_LAB_AOE)),
                 labs_enabled=lab_recommendations_enabled(self.secrets.get(Constants.SECRET_SCRIBE_LAB_RECOMMENDATIONS)),
+                imaging_enabled=imaging_recommendations_enabled(
+                    self.secrets.get(Constants.SECRET_SCRIBE_IMAGING_RECOMMENDATIONS)
+                ),
             )
         except Exception:
             log.exception("recommend_commands failed")
@@ -3553,28 +3560,7 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
     def get_search_imaging(self) -> list[Union[Response, Effect]]:
         """Search imaging codes via the science service."""
         query = self.request.query_params.get("query", "").strip()
-        if not query:
-            return [JSONResponse({"results": []}, status_code=HTTPStatus.OK)]
-        try:
-            params = urlencode({"query": query, "limit": "25"})
-            resp = science_http.get_json(f"/parse-templates/imaging-reports/?{params}")
-            data = resp.json() or {}
-        except Exception as exc:
-            # Scrub query+URL from logs — the typed query may carry patient
-            # identifiers (HIPAA). Log only the exception class so ops sees
-            # the failure shape without the PHI-bearing context.
-            log.error("Imaging search failed: %s", exc.__class__.__name__)
-            return [JSONResponse({"results": []}, status_code=HTTPStatus.OK)]
-        results = []
-        for r in data.get("results", []):
-            name = r.get("name")
-            if not name:
-                continue
-            code_system = r.get("code_system")
-            code = r.get("code")
-            display = f"{name} ({code_system}: {code})" if code_system or code else name
-            results.append({"value": code or name, "display": display})
-        return [JSONResponse({"results": results}, status_code=HTTPStatus.OK)]
+        return [JSONResponse({"results": search_imaging_codes(query)}, status_code=HTTPStatus.OK)]
 
     @api.get("/ordering-providers")
     def get_ordering_providers(self) -> list[Union[Response, Effect]]:

@@ -10,6 +10,7 @@ from canvas_sdk.clients.llms.structures.settings import LlmSettingsAnthropic
 from hyperscribe.scribe.backend.models import ClinicalNote, CommandProposal, Transcript
 from hyperscribe.scribe.recommendations.allergy import AllergyRecommender
 from hyperscribe.scribe.recommendations.base import BaseRecommender
+from hyperscribe.scribe.recommendations.imaging import ImagingRecommender
 from hyperscribe.scribe.recommendations.lab import LabRecommender
 from hyperscribe.scribe.recommendations.medication_statement import MedicationRecommender
 from hyperscribe.scribe.recommendations.prescription import PrescriptionRecommender
@@ -104,11 +105,22 @@ def lab_recommendations_enabled(raw: str | None) -> bool:
     return str(raw or "").strip().lower() in _TRUTHY
 
 
+def imaging_recommendations_enabled(raw: str | None) -> bool:
+    """Whether Scribe recommends imaging orders at all.
+
+    **Blank/unset -> off** (fail-closed), like ``lab_recommendations_enabled``: the
+    imaging catalog should be reviewed for the studies an instance orders before this
+    is turned on, or studies missing from it come out uncoded.
+    """
+    return str(raw or "").strip().lower() in _TRUTHY
+
+
 def _build_recommenders(
     zip_codes: list[str] | None = None,
     dispense_engine_enabled: bool = True,
     aoe_enabled: bool = False,
     labs_enabled: bool = False,
+    imaging_enabled: bool = False,
 ) -> list[BaseRecommender]:
     recommenders: list[BaseRecommender] = [
         MedicationRecommender(),
@@ -120,6 +132,8 @@ def _build_recommenders(
     ]
     if labs_enabled:
         recommenders.append(LabRecommender(aoe_enabled=aoe_enabled))
+    if imaging_enabled:
+        recommenders.append(ImagingRecommender(zip_codes=zip_codes))
     recommenders.append(TaskRecommender())
     return recommenders
 
@@ -132,6 +146,7 @@ def recommend_commands(
     dispense_engine_enabled: bool = True,
     aoe_enabled: bool = False,
     labs_enabled: bool = False,
+    imaging_enabled: bool = False,
 ) -> list[CommandProposal]:
     """Run all recommenders against the clinical note and return proposals.
 
@@ -143,9 +158,13 @@ def recommend_commands(
     ``labs_enabled`` gates the lab recommender as a whole and defaults to off.
     ``aoe_enabled`` gates only the lab Ask-On-Order-Entry pass and defaults to off;
     it has no effect while ``labs_enabled`` is False.
+
+    ``imaging_enabled`` gates the imaging order recommender and defaults to off.
     """
     proposals: list[CommandProposal] = []
-    for recommender in _build_recommenders(zip_codes, dispense_engine_enabled, aoe_enabled, labs_enabled):
+    for recommender in _build_recommenders(
+        zip_codes, dispense_engine_enabled, aoe_enabled, labs_enabled, imaging_enabled
+    ):
         try:
             client = LlmAnthropic(_make_settings(api_key))
             proposals.extend(recommender.recommend(note, client, transcript=transcript))

@@ -101,6 +101,13 @@ def test_existing_codes_preserved() -> None:
     assert recs[0]["data"]["diagnosis_codes"] == ["I11.9"]
 
 
+def test_links_code_for_imaging_order() -> None:
+    recs = [{"command_type": "imaging_order", "data": {"indication": "Flank pain", "diagnosis_codes": []}}]
+    commands = [_diagnose("Flank pain:", "R10.9", "Unspecified abdominal pain")]
+    link_referral_diagnoses(recs, commands, [])
+    assert recs[0]["data"]["diagnosis_codes"] == ["R10.9"]
+
+
 def test_non_refer_proposals_untouched() -> None:
     med = {"command_type": "medication_statement", "data": {"indication": "Hypertension"}}
     recs = [med]

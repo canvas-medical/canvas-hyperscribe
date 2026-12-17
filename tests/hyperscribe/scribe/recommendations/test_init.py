@@ -6,6 +6,7 @@ import pytest
 
 from hyperscribe.scribe.backend.models import ClinicalNote, CommandProposal, NoteSection
 from hyperscribe.scribe.recommendations import (
+    imaging_recommendations_enabled,
     prescription_dispense_enabled,
     questionnaire_fill_enabled,
     lab_aoe_enabled,
@@ -259,6 +260,30 @@ def test_recommend_commands_aoe_off_by_default(mock_lab_cls: MagicMock, mock_llm
     ):
         recommend_commands(_make_note(), "k", labs_enabled=True)
     mock_lab_cls.assert_called_once_with(aoe_enabled=False)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@patch("hyperscribe.scribe.recommendations.LlmAnthropic")
+@patch("hyperscribe.scribe.recommendations.ImagingRecommender")
+def test_recommend_commands_imaging_gated(mock_imaging_cls: MagicMock, mock_llm_cls: MagicMock, enabled: bool) -> None:
+    mock_imaging_cls.return_value.recommend.return_value = []
+    with (
+        patch("hyperscribe.scribe.recommendations.MedicationRecommender.recommend", return_value=[]),
+        patch("hyperscribe.scribe.recommendations.AllergyRecommender.recommend", return_value=[]),
+        patch("hyperscribe.scribe.recommendations.PrescriptionRecommender.recommend", return_value=[]),
+        patch("hyperscribe.scribe.recommendations.ReferRecommender.recommend", return_value=[]),
+        patch("hyperscribe.scribe.recommendations.TaskRecommender.recommend", return_value=[]),
+    ):
+        recommend_commands(_make_note(), "k", zip_codes=["12345"], imaging_enabled=enabled)
+    if enabled:
+        mock_imaging_cls.assert_called_once_with(zip_codes=["12345"])
+    else:
+        mock_imaging_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("raw,expected", [(None, False), ("", False), ("no", False), ("yes", True), ("true", True)])
+def test_imaging_recommendations_enabled(raw: str | None, expected: bool) -> None:
+    assert imaging_recommendations_enabled(raw) is expected
 
 
 @patch("hyperscribe.scribe.recommendations.LlmAnthropic")
