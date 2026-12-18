@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from http import HTTPStatus
 
 from logger import log
@@ -31,15 +32,86 @@ def _build_user_prompt(sections: list[NoteSection]) -> str:
     return "\n\n".join(f"## {s.title}\n{s.text}" for s in sections)
 
 
+# Words that say nothing about which study it is. Digits are kept: "2 views" should
+# prefer "1 or 2 views" over "3 views".
+_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "of",
+    "or",
+    "the",
+    "with",
+    "w",
+    "o",
+    "without",
+    "views",
+    "view",
+    "right",
+    "left",
+    "bilateral",
+    "side",
+    "study",
+    "imaging",
+    "exam",
+}
+_MAX_SEARCHES = 8
+_MIN_SCORE = 2
+
+
+def _tokens(text: str) -> list[str]:
+    """Lowercase words with catalog spellings: the catalog writes X-ray as XRAY."""
+    text = text.lower()
+    text = re.sub(r"\bx[\s-]?rays?\b", "xray", text)
+    text = re.sub(r"\bradiographs?\b", "xray", text)
+    return re.findall(r"[a-z0-9]+", text)
+
+
+def _significant(text: str) -> list[str]:
+    return [t for t in _tokens(text) if t not in _STOPWORDS]
+
+
+def _queries(order: ImagingRecommendation) -> list[str]:
+    """The study, each search term, then each significant word alone, without repeats.
+
+    The catalog matches its own words, so a whole phrase like "Right knee X-ray, 2 views"
+    can find nothing while "knee" or "xray" alone finds the study.
+    """
+    phrases = [order.study, *order.keywords.split(",")]
+    queries: list[str] = []
+    for phrase in phrases:
+        words = _significant(phrase)
+        if words:
+            queries.append(" ".join(words))
+    for phrase in phrases:
+        queries.extend(w for w in _significant(phrase) if not w.isdigit())
+    unique: list[str] = []
+    for query in queries:
+        if query not in unique:
+            unique.append(query)
+    return unique[:_MAX_SEARCHES]
+
+
 def _resolve_code(order: ImagingRecommendation) -> dict[str, str] | None:
-    """First catalog hit for the study, then for each search term; None when nothing matches."""
-    for raw in [order.study, *order.keywords.split(",")]:
-        term = raw.strip()
-        if term:
-            results = search_imaging_codes(term)
-            if results:
-                return results[0]
-    return None
+    """Best catalog match for the study; None when nothing matches well enough.
+
+    Collects results from several searches and keeps the one sharing the most words
+    with the study as described (e.g. "xray", "knee", "2"). A match on a single word,
+    like "knee" alone, is not enough: an MRI is not the X-ray that was asked for.
+    """
+    wanted = set(_significant(order.study))
+    best: dict[str, str] | None = None
+    best_score = 0
+    seen: set[str] = set()
+    for query in _queries(order):
+        for result in search_imaging_codes(query):
+            if result["value"] in seen:
+                continue
+            seen.add(result["value"])
+            score = len(wanted & set(_tokens(result["display"])))
+            if score > best_score:
+                best, best_score = result, score
+    return best if best_score >= _MIN_SCORE else None
 
 
 class ImagingRecommender(BaseRecommender):

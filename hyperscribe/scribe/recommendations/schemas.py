@@ -163,7 +163,11 @@ class ImagingRecommendation(BaseModelLlmJson):
         ),
     )
     keywords: str = Field(
-        description="Comma-separated search terms for the imaging catalog, most specific first (max 5)",
+        description=(
+            "Comma-separated search terms for the imaging catalog, most specific first (max 5). "
+            "Use the catalog's wording: the modality as one word (xray, CT, MRI) and the body "
+            "part, e.g. 'xray knee', 'knee'"
+        ),
     )
     facility: str | None = Field(
         default=None,

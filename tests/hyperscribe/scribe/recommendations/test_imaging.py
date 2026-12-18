@@ -11,7 +11,7 @@ from hyperscribe.scribe.recommendations.imaging import ImagingRecommender
 
 _PLAN = [NoteSection(key="plan", title="Plan", text="Order a 3 view KUB X-ray at Valley Imaging.")]
 _CENTER = {"name": "Valley Imaging", "description": "", "data": {"first_name": "Valley Imaging", "last_name": ""}}
-_CODE = {"value": "74020", "display": "XR Abdomen 3 views (CPT: 74020)"}
+_CODE = {"value": "74020", "display": "XRAY, abdomen (KUB); 3 views (CPT: 74020)"}
 
 
 def _client(orders: list[dict], code: HTTPStatus = HTTPStatus.OK) -> MagicMock:
@@ -45,7 +45,7 @@ def test_queues_coded_order_with_named_facility(codes: MagicMock, centers: Magic
     assert p.data["comment"] is None
     assert p.data["priority"] == "Urgent"
     assert p.data["indication"] == "Flank pain"
-    codes.assert_called_once_with("KUB X-ray, 3 views")
+    assert codes.call_args_list[0].args[0] == "kub xray 3"
     centers.assert_called_once_with("Valley Imaging", ["12345"])
 
 
@@ -71,17 +71,24 @@ def test_study_missing_from_catalog_is_still_queued(codes: MagicMock, centers: M
     assert p.data["service_provider"] is None
     assert p.data["comment"] == "Requested facility: Lakeside Radiology"
     assert p.data["priority"] == "Routine"
-    # the study, then each search term
+    # the study, each search term, then each word alone, in catalog spelling
     assert [c.args[0] for c in codes.call_args_list] == [
-        "Soft tissue ultrasound, left forearm",
-        "soft tissue US",
+        "soft tissue ultrasound forearm",
+        "soft tissue us",
         "ultrasound",
+        "soft",
+        "tissue",
+        "forearm",
+        "us",
     ]
 
 
 @patch("hyperscribe.scribe.recommendations.imaging.search_imaging_centers")
-@patch("hyperscribe.scribe.recommendations.imaging.search_imaging_codes", side_effect=[[], [_CODE]])
-def test_falls_back_to_search_terms_and_skips_facility_lookup_when_none_named(
+@patch(
+    "hyperscribe.scribe.recommendations.imaging.search_imaging_codes",
+    side_effect=lambda q: [_CODE] if q == "kub" else [],
+)
+def test_falls_back_to_single_words_and_skips_facility_lookup_when_none_named(
     codes: MagicMock, centers: MagicMock
 ) -> None:
     p = ImagingRecommender().recommend(ClinicalNote(title="t", sections=_PLAN), _client([_order()]))[0]
@@ -90,6 +97,42 @@ def test_falls_back_to_search_terms_and_skips_facility_lookup_when_none_named(
     assert p.data["service_provider"] is None
     assert p.data["comment"] is None
     centers.assert_not_called()
+
+
+_KNEE_2 = {"value": "73560", "display": "XRAY, knee; 1 or 2 views (CPT: 73560)"}
+_KNEE_3 = {"value": "73562", "display": "XRAY, knee; 3 views (CPT: 73562)"}
+_KNEE_MRI = {
+    "value": "73721",
+    "display": "MRI, any joint of lower extremity (eg ankle, knee, hip); w/o contrast (CPT: 73721)",
+}
+
+
+def _catalog(query: str) -> list[dict[str, str]]:
+    """Matches like the catalog: every word of the query must be in the entry."""
+    entries = [_KNEE_3, _KNEE_MRI, _KNEE_2]
+    return [e for e in entries if all(w in e["display"].lower() for w in query.split())]
+
+
+@patch("hyperscribe.scribe.recommendations.imaging.search_imaging_centers", return_value=[])
+@patch("hyperscribe.scribe.recommendations.imaging.search_imaging_codes", side_effect=_catalog)
+def test_picks_the_entry_closest_to_the_study(codes: MagicMock, centers: MagicMock) -> None:
+    """'X-ray' is spelled XRAY in the catalog, and '2 views' should beat '3 views' and the MRI."""
+    order = _order(study="Right knee X-ray, 2 views", keywords="knee x-ray, knee radiograph")
+    p = ImagingRecommender().recommend(ClinicalNote(title="t", sections=_PLAN), _client([order]))[0]
+
+    assert p.data["image_code"] == "73560"
+    assert p.display == _KNEE_2["display"]
+
+
+@patch("hyperscribe.scribe.recommendations.imaging.search_imaging_centers", return_value=[])
+@patch("hyperscribe.scribe.recommendations.imaging.search_imaging_codes", return_value=[_KNEE_MRI])
+def test_one_shared_word_is_not_a_match(codes: MagicMock, centers: MagicMock) -> None:
+    """Sharing only 'knee' with an MRI entry must not code an X-ray as an MRI."""
+    order = _order(study="Right knee X-ray, 2 views", keywords="knee")
+    p = ImagingRecommender().recommend(ClinicalNote(title="t", sections=_PLAN), _client([order]))[0]
+
+    assert p.data["image_code"] is None
+    assert p.display == "Right knee X-ray, 2 views"
 
 
 def test_no_relevant_sections_skips_llm() -> None:
