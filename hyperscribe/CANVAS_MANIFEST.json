@@ -263,8 +263,6 @@
     "AlertFacilityCommands",
     "AnthropicAPIKey",
     "APISigningKey",
-    "AudioHost",
-    "AudioHostSharedSecret",
     "AudioIntervalSeconds",
     "AuditLLMDecisions",
     "AwsBucketLogs",

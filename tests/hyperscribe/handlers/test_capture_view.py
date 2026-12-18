@@ -32,8 +32,6 @@ def helper_instance():
     event = SimpleNamespace(context={"method": "GET"})
     secrets = {
         "APISigningKey": "signingKey",
-        "AudioHost": "https://audio",
-        "AudioHostSharedSecret": "shared",
         "AudioIntervalSeconds": 5,
         "KeyTextLLM": "theKeyTextLLM",
         "VendorTextLLM": "theVendorTextLLM",
