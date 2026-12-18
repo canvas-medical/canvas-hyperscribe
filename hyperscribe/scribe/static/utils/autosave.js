@@ -1,7 +1,7 @@
 import { h, createContext } from 'https://esm.sh/preact@10.25.4';
 import { useState, useRef, useEffect, useContext } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
-import { createAutosaver, saveStatusText } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosaver.js';
+import { createAutosaver, saveStatusText, clickStaysInEditor } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosaver.js';
 
 const html = htm.bind(h);
 
@@ -27,7 +27,9 @@ export function useAutosave(draft, commit, { active, valid = true }) {
   useEffect(() => () => {
     if (activeRef.current) saver.current.flush();
   }, []);
-  return { flush: saver.current.flush, dirty: active && (!valid || saver.current.dirty()) };
+  // Ask about this render's draft: update() runs after the render, so the saver's own
+  // draft is one change behind and a single change would read as saved.
+  return { flush: saver.current.flush, dirty: active && (!valid || saver.current.dirty(draft)) };
 }
 
 // Calls `close` on a click or tap outside `ref`, or on Escape, while `active`. A
@@ -40,10 +42,10 @@ export function useCloseOnOutside(ref, active, close) {
     if (!active) return;
     let downInside = false;
     const onDown = (e) => {
-      downInside = !!ref.current?.contains(e.target);
+      downInside = clickStaysInEditor(e.target, ref.current);
     };
     const onClick = (e) => {
-      if (!downInside && ref.current && !ref.current.contains(e.target)) closeRef.current();
+      if (!downInside && ref.current && !clickStaysInEditor(e.target, ref.current)) closeRef.current();
     };
     const onKey = (e) => {
       if (e.key === 'Escape' && ref.current?.contains(e.target)) closeRef.current();

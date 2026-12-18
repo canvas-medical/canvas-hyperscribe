@@ -2,18 +2,21 @@ import { h } from 'https://esm.sh/preact@10.25.4';
 import { useState, useEffect, useRef, useCallback } from 'https://esm.sh/preact@10.25.4/hooks';
 import htm from 'https://esm.sh/htm@3.1.1';
 import { useAutosave, useCloseOnOutside, SaveStatus } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
+import { assessableConditions } from '/plugin-io/api/hyperscribe/scribe/static/utils/assessable-conditions.js';
 import { CommandRow } from '/plugin-io/api/hyperscribe/scribe/static/command-row.js';
 import { AllergyRow } from '/plugin-io/api/hyperscribe/scribe/static/allergy-row.js';
 import { MedicationRow } from '/plugin-io/api/hyperscribe/scribe/static/medication-row.js';
 import { VitalsRow } from '/plugin-io/api/hyperscribe/scribe/static/vitals-row.js';
 import { TaskRow } from '/plugin-io/api/hyperscribe/scribe/static/task-row.js';
 import { OrderRow } from '/plugin-io/api/hyperscribe/scribe/static/order-row.js';
+import { FavoritesButton } from '/plugin-io/api/hyperscribe/scribe/static/favorites-picker.js';
 import { HistoryReviewRow } from '/plugin-io/api/hyperscribe/scribe/static/history-review-row.js';
 import { ExamSectionsRow } from '/plugin-io/api/hyperscribe/scribe/static/sections-exam-row.js';
 import { HistoryEntryRow } from '/plugin-io/api/hyperscribe/scribe/static/history-entry-row.js';
 import { DiagnoseRow } from '/plugin-io/api/hyperscribe/scribe/static/diagnose-row.js';
 import { QuestionnaireRow } from '/plugin-io/api/hyperscribe/scribe/static/questionnaire-row.js';
 import { ChargeMatrix } from '/plugin-io/api/hyperscribe/scribe/static/charge-matrix.js';
+import { editorKey, markUnsent, addNowHeld } from '/plugin-io/api/hyperscribe/scribe/static/utils/add-now-hold.js';
 import { medicationOptionLabel } from './med-option-label.js';
 
 const html = htm.bind(h);
@@ -435,7 +438,8 @@ function renderDeleteAction(command, readOnly, onDelete, index) {
 //   - unreviewed        -> Reject + Accept (Accept disabled when acceptDisabled)
 // onAddNow is the callable only for orderable types (null otherwise). onAccept/onReject
 // are () => void. command is read for _adding / _added_now / already_documented.
-function renderRecActions({ command, index, isAccepted, isRejected, incomplete, missingLabel, acceptDisabled, readOnly, onAccept, onReject, onAddNow }) {
+// unsent: the card's editor has a change not yet sent; Add Now waits for it (see add-now-hold.js).
+function renderRecActions({ command, index, isAccepted, isRejected, incomplete, missingLabel, acceptDisabled, readOnly, onAccept, onReject, onAddNow, unsent = false }) {
   if (command.already_documented) {
     const label = command._added_now ? 'Added' : 'Already in chart';
     return html`<span class="rec-settled"><span class="rec-settled-label">${label}</span><span class="rec-settled-check">${ICON_CHECK}</span></span>`;
@@ -451,7 +455,7 @@ function renderRecActions({ command, index, isAccepted, isRejected, incomplete, 
     const adding = command._adding;
     return html`
       ${incomplete && html`<span class="rec-warning-pill">Missing: ${missingLabel}</span>`}
-      ${onAddNow && !adding && !incomplete && html`<button type="button" class="rec-btn-add-now" onClick=${() => onAddNow(command, true, index)}>Add Now</button>`}
+      ${onAddNow && !adding && !incomplete && html`<button type="button" class="rec-btn-add-now" disabled=${unsent} onClick=${() => !unsent && onAddNow(command, true, index)}>Add Now</button>`}
       ${adding && html`<button type="button" class="rec-btn-add-now" disabled>Adding...</button>`}
       ${!adding && html`<button type="button" class="rec-remove-x" onClick=${onReject} title="Remove">${ICON_X}</button>`}
     `;
@@ -570,7 +574,7 @@ function AssessNarrative({ command, commandIndex, onEdit, readOnly, onEditingCha
 
   if (editing && !readOnly) {
     return html`
-      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex} ref=${editRef}>
+      <div class="diagnose-edit-area editing" data-edit-key=${commandIndex} data-command-type=${command.command_type} ref=${editRef}>
         ${showBackground
           ? html`
             <div class="diagnose-field">
@@ -650,7 +654,7 @@ function AddConditionSearch({ onAdd, patientId }) {
     setLoadingConditions(true);
     fetch(`${API_BASE}/patient-conditions?patient_id=${encodeURIComponent(patientId)}`)
       .then(res => res.json())
-      .then(data => setExistingConditions(data.conditions || []))
+      .then(data => setExistingConditions(assessableConditions(data.conditions)))
       .catch(err => { console.error('Failed to fetch existing conditions:', err); setExistingConditions([]); })
       .finally(() => setLoadingConditions(false));
   }, [open, patientId]);
@@ -768,7 +772,7 @@ function AddConditionSearch({ onAdd, patientId }) {
   `;
 }
 
-export function SoapGroup({ title, groupColor, sections, commandBySectionKey, onEditCommand, onDeleteCommand, adHocCommands, assignees, onAddTask, onAddOrder, onAddPlan, onMoveToPlan, onAddAppointment, onAddVitals, onAddPhysicalExam, onAddMentalStatusExam, onAddMedication, onAddAllergy, onAddStopMedication, onAddRemoveAllergy, onAddResolveCondition, onAddHistory, onAddQuestionnaire, onAddCharge, readOnly, canEdit = true, isAmending = false, sectionConditions, patientId, noteId, staffId, staffName, recommendations, onEditRecommendation, onDeleteRecommendation, onAcceptRecommendation, onRejectRecommendation, onAddCondition, unmatchedConditions, diagnosisSuggestions, noteDiagnoses = [], onAddNow, hideRejected, alertFacilityCommands, onEditingChange, questionnaireScores, chargeMatrixDiagnoses = [], chargeMatrixCharges = [], searchCharges = () => {}, suggestedCharges = [], onToggleChargePointer = () => {}, onReorderDiagnoses = () => {}, onAddChargeModifier = () => {}, onRemoveChargeModifier = () => {}, onSetChargeComment = () => {}, onClearChargeComment = () => {}, onRemoveChargeByUuid = () => {}, examTemplates, onCarryForwardExam, onMergeExamTemplate, examMergeKinds, examMergeTemplate, isPsychiatry = false, dictation, transcriptFinalized = false, questionnaireFillEnabled = true }) {
+export function SoapGroup({ title, groupColor, sections, commandBySectionKey, onEditCommand, onDeleteCommand, adHocCommands, assignees, onAddTask, onAddOrder, onAddFavoriteOrders, onAddPlan, onMoveToPlan, onAddAppointment, onAddVitals, onAddPhysicalExam, onAddMentalStatusExam, onAddMedication, onAddAllergy, onAddStopMedication, onAddRemoveAllergy, onAddResolveCondition, onAddHistory, onAddQuestionnaire, onAddCharge, readOnly, canEdit = true, isAmending = false, sectionConditions, patientId, noteId, staffId, staffName, recommendations, onEditRecommendation, onDeleteRecommendation, onAcceptRecommendation, onRejectRecommendation, onAddCondition, unmatchedConditions, diagnosisSuggestions, noteDiagnoses = [], onAddNow, hideRejected, alertFacilityCommands, onEditingChange, questionnaireScores, chargeMatrixDiagnoses = [], chargeMatrixCharges = [], searchCharges = () => {}, suggestedCharges = [], onToggleChargePointer = () => {}, onReorderDiagnoses = () => {}, onAddChargeModifier = () => {}, onRemoveChargeModifier = () => {}, onSetChargeComment = () => {}, onClearChargeComment = () => {}, onRemoveChargeByUuid = () => {}, examTemplates, onCarryForwardExam, onMergeExamTemplate, examMergeKinds, examMergeTemplate, isPsychiatry = false, dictation, transcriptFinalized = false, questionnaireFillEnabled = true }) {
   const isCharges = title === 'CHARGES';
   const coveredKeys = getCoveredKeys(commandBySectionKey);
 
@@ -778,6 +782,16 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
   // capability into the value fed to `rowLocked`. Visibility (the recommendation
   // filter below) intentionally stays on the raw `readOnly`.
   const viewerReadOnly = readOnly || !canEdit;
+
+  // Open editors with a change not yet sent (see add-now-hold.js). Add Now waits on these.
+  const [unsentEdits, setUnsentEdits] = useState(() => new Set());
+  const reportEditing = (list) => (key, isUnsent) => {
+    onEditingChange?.(key, isUnsent);
+    setUnsentEdits(prev => markUnsent(prev, editorKey(list, key), isUnsent));
+  };
+  const reportCommandEditing = useCallback(reportEditing('command'), [onEditingChange]);
+  const reportRecEditing = useCallback(reportEditing('recommendation'), [onEditingChange]);
+  const commandAddNowHeld = (entry) => addNowHeld(entry.command, unsentEdits, editorKey('command', entry.index));
 
   // In approved (readOnly) mode, only show items that actually made it into the note.
   // When hideRejected is on, also filter out rejected recommendations before approval.
@@ -1303,7 +1317,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                   ${(cmds || []).map(entry => {
                     const medRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
                     return html`
-                    <div class=${`content-block recommendation-block rec-medication${medRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+                    <div data-add-now-card class=${`content-block recommendation-block rec-medication${medRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
                       ${medRowReadOnly && entry.command.already_documented && ICON_LOCK}
                       <div class="recommendation-content">
                         <${MedicationRow}
@@ -1313,14 +1327,14 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                           onDelete=${onDeleteCommand}
                           alertFacilityCommands=${alertFacilityCommands}
                           readOnly=${medRowReadOnly}
-                          onEditingChange=${onEditingChange}
+                          onEditingChange=${reportCommandEditing}
                         />
                       </div>
                       ${!readOnly && html`
                         <div class="recommendation-actions">
                           ${entry.command.already_documented
                             ? html`<span class="rec-documented-badge">${entry.command._added_now ? 'Added' : 'Already in chart'}</span>`
-                            : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${entry.command._adding} onClick=${() => !entry.command._adding && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
+                            : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${commandAddNowHeld(entry)} onClick=${() => !commandAddNowHeld(entry) && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
                           }
                           ${!entry.command.already_documented && !entry.command._adding && html`<button type="button" class="rec-remove-x" onClick=${() => onDeleteCommand(entry.index)} title="Remove">${ICON_X}</button>`}
                         </div>
@@ -1330,7 +1344,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                   ${adHocMeds.map(entry => {
                     const adHocMedRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
                     return html`
-                    <div class=${`content-block recommendation-block rec-medication${adHocMedRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+                    <div data-add-now-card class=${`content-block recommendation-block rec-medication${adHocMedRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
                       ${adHocMedRowReadOnly && entry.command.already_documented && ICON_LOCK}
                       <div class="recommendation-content">
                         <${MedicationRow}
@@ -1340,14 +1354,14 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                           onDelete=${onDeleteCommand}
                           alertFacilityCommands=${alertFacilityCommands}
                           readOnly=${adHocMedRowReadOnly}
-                          onEditingChange=${onEditingChange}
+                          onEditingChange=${reportCommandEditing}
                         />
                       </div>
                       ${!readOnly && html`
                         <div class="recommendation-actions">
                           ${entry.command.already_documented
                             ? html`<span class="rec-documented-badge">${entry.command._added_now ? 'Added' : 'Already in chart'}</span>`
-                            : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${entry.command._adding} onClick=${() => !entry.command._adding && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
+                            : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${commandAddNowHeld(entry)} onClick=${() => !commandAddNowHeld(entry) && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
                           }
                           ${!entry.command.already_documented && !entry.command._adding && html`<button type="button" class="rec-remove-x" onClick=${() => onDeleteCommand(entry.index)} title="Remove">${ICON_X}</button>`}
                         </div>
@@ -1360,7 +1374,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                     const isUnreviewed = !isAccepted && !isRejected;
                     const medRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
                     return html`
-                    <div class=${`content-block recommendation-block rec-medication${isRejected ? ' rec-rejected' : ''}${isUnreviewed && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && medRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-med-' + entry.index}>
+                    <div data-add-now-card class=${`content-block recommendation-block rec-medication${isRejected ? ' rec-rejected' : ''}${isUnreviewed && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && medRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-med-' + entry.index}>
                       ${(readOnly || isAmending) && medRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
                       <div class="recommendation-content">
                         <${MedicationRow}
@@ -1369,10 +1383,10 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                           onEdit=${onEditRecommendation}
                           alertFacilityCommands=${alertFacilityCommands}
                           readOnly=${medRecRowReadOnly || isRejected}
-                          onEditingChange=${onEditingChange}                        />
+                          onEditingChange=${reportRecEditing}                        />
                       </div>
                       <div class="recommendation-actions">
-                        ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: false, missingLabel: '', acceptDisabled: false, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow })}
+                        ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: false, missingLabel: '', acceptDisabled: false, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
                       </div>
                     </div>
                     `;
@@ -1396,7 +1410,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                       ${!readOnly && html`<div class="recommendation-actions">
                         ${entry.command.already_documented
                           ? html`<span class="rec-documented-badge">${entry.command._added_now ? 'Added' : 'Already in chart'}</span>`
-                          : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${entry.command._adding} onClick=${() => !entry.command._adding && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
+                          : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${commandAddNowHeld(entry)} onClick=${() => !commandAddNowHeld(entry) && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
                         }
                         ${!entry.command.already_documented && !entry.command._adding && html`<button type="button" class="rec-remove-x" onClick=${() => onDeleteCommand(entry.index)} title="Remove">${ICON_X}</button>`}
                       </div>`}
@@ -1649,7 +1663,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
           if (type === 'task') {
             const taskRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
             return html`
-              <div class=${`content-block recommendation-block rec-task${taskRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+              <div data-add-now-card class=${`content-block recommendation-block rec-task${taskRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
                 ${taskRowReadOnly && entry.command.already_documented && ICON_LOCK}
                 <div class="recommendation-content">
                   <${TaskRow}
@@ -1659,13 +1673,13 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                     onDelete=${onDeleteCommand}
                     assignees=${assignees}
                     readOnly=${taskRowReadOnly}
-                    onEditingChange=${onEditingChange}
+                    onEditingChange=${reportCommandEditing}
                   />
                 </div>
                 ${!readOnly && html`<div class="recommendation-actions">
                   ${entry.command.already_documented
                     ? html`<span class="rec-documented-badge">${entry.command._added_now ? 'Added' : 'Already in chart'}</span>`
-                    : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${entry.command._adding} onClick=${() => !entry.command._adding && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
+                    : onAddNow && entry.command.display && html`<button type="button" class="rec-btn-add-now" disabled=${commandAddNowHeld(entry)} onClick=${() => !commandAddNowHeld(entry) && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
                   }
                   ${!entry.command.already_documented && !entry.command._adding && html`<button type="button" class="rec-remove-x" onClick=${() => onDeleteCommand(entry.index)} title="Remove">${ICON_X}</button>`}
                 </div>`}
@@ -1701,7 +1715,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
             const orderIncomplete = orderMissing.length > 0;
             const orderRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
             return html`
-              <div class=${`content-block recommendation-block rec-order${orderRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
+              <div data-add-now-card class=${`content-block recommendation-block rec-order${orderRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${entry.index}>
                 ${orderRowReadOnly && entry.command.already_documented && ICON_LOCK}
                 <div class="recommendation-content">
                   <${OrderRow}
@@ -1716,14 +1730,14 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                     staffId=${staffId}
                     staffName=${staffName}
                     noteDiagnoses=${noteDiagnoses}
-                    onEditingChange=${onEditingChange}
+                    onEditingChange=${reportCommandEditing}
                   />
                 </div>
                 ${!readOnly && html`<div class="recommendation-actions">
                   ${orderIncomplete && html`<span class="rec-warning-pill">Missing: ${orderMissing.join(', ')}</span>`}
                   ${entry.command.already_documented
                     ? html`<span class="rec-documented-badge">${entry.command._added_now ? 'Added' : 'Already in chart'}</span>`
-                    : onAddNow && entry.command.display && !orderIncomplete && html`<button type="button" class="rec-btn-add-now" disabled=${entry.command._adding} onClick=${() => !entry.command._adding && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
+                    : onAddNow && entry.command.display && !orderIncomplete && html`<button type="button" class="rec-btn-add-now" disabled=${commandAddNowHeld(entry)} onClick=${() => !commandAddNowHeld(entry) && onAddNow(entry.command, false, entry.index)}>${entry.command._adding ? 'Adding...' : 'Add Now'}</button>`
                   }
                   ${!entry.command.already_documented && !entry.command._adding && html`<button type="button" class="rec-remove-x" onClick=${() => onDeleteCommand(entry.index)} title="Remove">${ICON_X}</button>`}
                 </div>`}
@@ -1812,7 +1826,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
             const isRejected = entry.command.rejected;
             const labRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
             return html`
-            <div class=${`content-block recommendation-block rec-lab${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && labRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-lab-' + entry.index}>
+            <div data-add-now-card class=${`content-block recommendation-block rec-lab${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && labRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-lab-' + entry.index}>
               ${(readOnly || isAmending) && labRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
               <div class="recommendation-content">
                 <${OrderRow}
@@ -1827,7 +1841,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                   staffName=${staffName}
                   noteDiagnoses=${noteDiagnoses}
                   isRecommendation=${true}
-                  onEditingChange=${onEditingChange}
+                  onEditingChange=${reportRecEditing}
                 />
                 ${(aoeAnswers.length > 0 || missingAoes.length > 0) && html`
                   <div class="rec-aoe-summary">
@@ -1845,7 +1859,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                 `}
               </div>
               <div class="recommendation-actions">
-                ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow })}
+                ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
               </div>
             </div>
             `;
@@ -1927,7 +1941,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                 const rxRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
 
                 return html`
-                <div class=${`content-block recommendation-block rec-prescribe${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && rxRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-rx-' + entry.index}>
+                <div data-add-now-card class=${`content-block recommendation-block rec-prescribe${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && rxRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-rx-' + entry.index}>
                   ${(readOnly || isAmending) && rxRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
                   <div class="recommendation-content">
                     <${OrderRow}
@@ -1942,10 +1956,10 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                       staffName=${staffName}
                       noteDiagnoses=${noteDiagnoses}
                       isRecommendation=${true}
-                      onEditingChange=${onEditingChange}                    />
+                      onEditingChange=${reportRecEditing}                    />
                   </div>
                   <div class="recommendation-actions">
-                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow })}
+                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
                   </div>
                 </div>
                 `;
@@ -1975,7 +1989,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                 const referRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
 
                 return html`
-                <div class=${`content-block recommendation-block rec-refer${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && referRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-refer-' + entry.index}>
+                <div data-add-now-card class=${`content-block recommendation-block rec-refer${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && referRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-refer-' + entry.index}>
                   ${(readOnly || isAmending) && referRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
                   <div class="recommendation-content">
                     <${OrderRow}
@@ -1990,10 +2004,10 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                       staffName=${staffName}
                       noteDiagnoses=${noteDiagnoses}
                       isRecommendation=${true}
-                      onEditingChange=${onEditingChange}                    />
+                      onEditingChange=${reportRecEditing}                    />
                   </div>
                   <div class="recommendation-actions">
-                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow })}
+                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
                   </div>
                 </div>
                 `;
@@ -2015,7 +2029,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                 const isRejected = entry.command.rejected;
                 const taskRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
                 return html`
-                <div class=${`content-block recommendation-block rec-task${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && taskRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-task-' + entry.index}>
+                <div data-add-now-card class=${`content-block recommendation-block rec-task${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && taskRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-task-' + entry.index}>
                   ${(readOnly || isAmending) && taskRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
                   <div class="recommendation-content">
                     <${TaskRow}
@@ -2025,12 +2039,12 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
                       onDelete=${onDeleteRecommendation}
                       assignees=${assignees}
                       readOnly=${taskRecRowReadOnly || isRejected}
-                      onEditingChange=${onEditingChange}                    />
+                      onEditingChange=${reportRecEditing}                    />
                     ${entry.command.data.due_date_hint && html`<div class="rec-hint">Suggested timing: ${entry.command.data.due_date_hint}</div>`}
                     ${entry.command.data.assignee_hint && html`<div class="rec-hint">Suggested assignee: ${entry.command.data.assignee_hint}</div>`}
                   </div>
                   <div class="recommendation-actions">
-                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: false, missingLabel: '', acceptDisabled: false, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow })}
+                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: false, missingLabel: '', acceptDisabled: false, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
                   </div>
                 </div>
                 `;
@@ -2043,6 +2057,7 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
             <button type="button" class="ad-hoc-btn" onClick=${onAddTask}>+ Task</button>
             <button type="button" class="ad-hoc-btn" onClick=${onAddOrder}>+ Order</button>
             ${onAddPlan && html`<button type="button" class="ad-hoc-btn" onClick=${onAddPlan}>+ Plan</button>`}
+            ${onAddFavoriteOrders && html`<${FavoritesButton} onAdd=${onAddFavoriteOrders} />`}
           </div>
         `}
       </div>

@@ -1493,8 +1493,9 @@ def test_load_active_patient_conditions_carries_system(mock_condition: MagicMock
 # --- /patient-conditions ---
 
 
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset())
 @patch("hyperscribe.scribe.api.session_view._load_active_patient_conditions")
-def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock) -> None:
+def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock, _retired: MagicMock) -> None:
     """The ``/patient-conditions`` endpoint and ``post_generate_summary`` must
     fetch the patient's active problem list through the same helper, so a
     schema change can't be visible to one and invisible to the other.
@@ -1528,9 +1529,42 @@ def test_get_patient_conditions_uses_shared_loader(mock_load: MagicMock) -> None
             "formatted_code": "E11.65",
             "display": "Type 2 DM w/ hyperglycemia",
             "system": "ICD-10",
+            "retired": False,
         }
     ]
     mock_load.assert_called_once_with("patient-key-1")
+
+
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset({"G20"}))
+@patch("hyperscribe.scribe.api.session_view._load_active_patient_conditions")
+def test_get_patient_conditions_marks_retired_codes(mock_load: MagicMock, _retired: MagicMock) -> None:
+    """A condition with a retired code is still listed, so it can be resolved or linked to an
+    order, but it is marked because it can't be assessed."""
+    from hyperscribe.scribe.commands.problem_list_match import ActivePatientCondition
+
+    mock_load.return_value = [
+        ActivePatientCondition(condition_id="c1", code="G20", display="Parkinson's disease", system="ICD-10"),
+        ActivePatientCondition(condition_id="c2", code="E1165", display="Type 2 DM", system="ICD-10"),
+    ]
+    view = _helper_instance()
+    view.request = SimpleNamespace(query_params={"patient_id": "patient-key-1"}, headers={}, body=b"")
+    data = json.loads(view.get_patient_conditions()[0].content)
+    assert [(c["condition_id"], c["retired"]) for c in data["conditions"]] == [("c1", True), ("c2", False)]
+
+
+@patch("hyperscribe.scribe.api.session_view.retired_icd10_codes", return_value=frozenset({"G20"}))
+@patch("hyperscribe.scribe.api.session_view.science_http")
+def test_get_search_diagnoses_leaves_out_retired_codes(mock_http: MagicMock, _retired: MagicMock) -> None:
+    mock_http.get_json.return_value.json.return_value = {
+        "results": [
+            {"icd10_code": "G20", "icd10_text": "Parkinson's disease", "score": 2},
+            {"icd10_code": "G20A1", "icd10_text": "Parkinson's disease without dyskinesia", "score": 1},
+        ]
+    }
+    view = _helper_instance()
+    view.request = SimpleNamespace(query_params={"query": "parkinson"}, headers={}, body=b"")
+    data = json.loads(view.get_search_diagnoses()[0].content)
+    assert [r["code"] for r in data["results"]] == ["G20A1"]
 
 
 def test_get_patient_conditions_missing_patient_id() -> None:
@@ -8045,3 +8079,33 @@ def test_summary_js_offers_record_again_and_manual_when_generate_fails() -> None
     assert "entriesRef.current = []" in reset
     assert "saveTranscriptToCache()" in reset
     assert "resetRecording," in hook_src[hook_src.rindex("return {") :]
+
+
+def test_summary_js_offers_resume_recording_when_recording_is_too_short() -> None:
+    """When retrying Generate can't help (empty or too-short recording), the provider can
+    resume the same recording: the transcript so far is kept and marked unfinished again.
+
+    Structural-static pin, like the other summary.js pins in this module.
+    """
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parents[4] / "hyperscribe" / "scribe" / "static"
+    summary_src = (static / "summary.js").read_text()
+    hook_src = (static / "recording-hook.js").read_text()
+
+    start = summary_src.index('<div class="summary-generate-banner">')
+    banner = summary_src[start : summary_src.index('data-action="record-again"', start)]
+    assert "${error && !generateRetryable && html`" in banner
+    assert 'data-action="resume-recording" onClick=${handleResumeRecording}' in banner
+
+    handler = summary_src[
+        summary_src.index("const handleResumeRecording") : summary_src.index("const handleStartManual")
+    ]
+    assert "recording.continueRecording()" in handler
+    assert "resetRecording" not in handler
+
+    cont = hook_src[hook_src.index("const continueRecording") : hook_src.index("const finishRecording")]
+    assert "setFinalized(false)" in cont
+    assert "entriesRef.current = []" not in cont
+    assert cont.index("saveTranscriptToCache()") < cont.index("resumeRecording()")
+    assert "continueRecording," in hook_src[hook_src.rindex("return {") :]
