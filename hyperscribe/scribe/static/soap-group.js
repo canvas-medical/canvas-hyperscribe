@@ -2016,6 +2016,55 @@ export function SoapGroup({ title, groupColor, sections, commandBySectionKey, on
           `;
         })()}
         ${(() => {
+          // Render Imaging recommendations in the PLAN group.
+          if (title !== 'ASSESSMENT & PLAN') return null;
+          const imagingRecs = visibleRecs
+            .map(cmd => ({ command: cmd, index: cmd._origIndex }))
+            .filter(e => e.command.command_type === 'imaging_order');
+          if (imagingRecs.length === 0) return null;
+          return html`
+            <div class="subsection">
+              <div class="subsection-title" data-section-title>Imaging</div>
+              ${imagingRecs.map(entry => {
+                const d = entry.command.data || {};
+                const missingFields = [];
+                if (!d.image_code) missingFields.push('Image');
+                if (!d.service_provider) missingFields.push('Imaging center');
+                if (!d.ordering_provider_id) missingFields.push('Ordering provider');
+                if (!d.diagnosis_codes || d.diagnosis_codes.length === 0) missingFields.push('Indications');
+                const isIncomplete = missingFields.length > 0;
+                const isAccepted = entry.command.accepted && !entry.command.rejected;
+                const isRejected = entry.command.rejected;
+                const imagingRecRowReadOnly = rowLocked(entry.command, viewerReadOnly, isAmending);
+
+                return html`
+                <div data-add-now-card class=${`content-block recommendation-block rec-imaging${isRejected ? ' rec-rejected' : ''}${!isAccepted && !isRejected && !readOnly && !entry.command.already_documented ? ' rec-needs-review' : ''}${(readOnly || isAmending) && imagingRecRowReadOnly && entry.command.already_documented ? ' command-locked' : ''}`} key=${'rec-imaging-' + entry.index}>
+                  ${(readOnly || isAmending) && imagingRecRowReadOnly && entry.command.already_documented && ICON_LOCK}
+                  <div class="recommendation-content">
+                    <${OrderRow}
+                      command=${entry.command}
+                      commandIndex=${entry.index}
+                      onEdit=${onEditRecommendation}
+                      readOnly=${imagingRecRowReadOnly || isRejected}
+                      alertFacilityCommands=${alertFacilityCommands}
+                      patientId=${patientId}
+                      noteId=${noteId}
+                      staffId=${staffId}
+                      staffName=${staffName}
+                      noteDiagnoses=${noteDiagnoses}
+                      isRecommendation=${true}
+                      onEditingChange=${reportRecEditing}                    />
+                  </div>
+                  <div class="recommendation-actions">
+                    ${renderRecActions({ command: entry.command, index: entry.index, isAccepted, isRejected, incomplete: isIncomplete, missingLabel: missingFields.join(', '), acceptDisabled: isIncomplete, readOnly, onAccept: () => onAcceptRecommendation(entry.index), onReject: () => onRejectRecommendation(entry.index), onAddNow, unsent: unsentEdits.has(editorKey('recommendation', entry.index)) })}
+                  </div>
+                </div>
+                `;
+              })}
+            </div>
+          `;
+        })()}
+        ${(() => {
           if (title !== 'ASSESSMENT & PLAN') return null;
           const taskRecs = visibleRecs
             .map(cmd => ({ command: cmd, index: cmd._origIndex }))
