@@ -190,6 +190,12 @@ class ImagingCodeChoice(BaseModelLlmJson):
     )
 
 
+class ImagingCenterChoice(BaseModelLlmJson):
+    choice: int = Field(
+        description="Number of the directory entry that is the facility the provider named; 0 if none is",
+    )
+
+
 class ImagingRecommendationList(BaseModelLlmJson):
     orders: list[ImagingRecommendation] = Field(
         default_factory=list,

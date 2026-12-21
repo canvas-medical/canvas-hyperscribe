@@ -10,8 +10,10 @@ from canvas_sdk.clients.llms.libraries import LlmAnthropic
 
 from hyperscribe.scribe.backend.models import ClinicalNote, CommandProposal, NoteSection, Transcript
 from hyperscribe.scribe.contacts import search_imaging_centers, search_imaging_codes
+from hyperscribe.scribe.recommendations._transcript_windows import collect_windows
 from hyperscribe.scribe.recommendations.base import BaseRecommender
 from hyperscribe.scribe.recommendations.schemas import (
+    ImagingCenterChoice,
     ImagingCodeChoice,
     ImagingRecommendation,
     ImagingRecommendationList,
@@ -28,12 +30,26 @@ _SYSTEM_PROMPT = (
     "- Lab tests or procedures\n"
     "- Studies the provider explicitly declined or deferred\n\n"
     "For each study give the study as described (views, body part, side), catalog search "
-    "terms, the facility if one was named, whether it is urgent, and the problem it addresses."
+    "terms, the facility if one was named, whether it is urgent, and the problem it addresses.\n\n"
+    "Transcript excerpts may follow the note. The note is a summary and can leave out details "
+    "the provider said, such as the facility, the views or the urgency, so take those details "
+    "from the excerpts when the note lacks them."
+)
+
+# Where imaging comes up in the visit. Tuned for recall: a stray hit only costs the
+# tokens of one more excerpt, and the extraction prompt still decides what is an order.
+_IMAGING_PATTERN = re.compile(
+    r"\bx[\s-]?rays?\b|\bradiograph|\bultrasound|\bsonogra|\bct\b|\bcat scan|\bmri\b|\bmra\b"
+    r"|\bmammogra|\bdexa\b|\bpet\b|\bscan\b|\bimaging\b|\bradiology\b",
+    re.IGNORECASE,
 )
 
 
-def _build_user_prompt(sections: list[NoteSection]) -> str:
-    return "\n\n".join(f"## {s.title}\n{s.text}" for s in sections)
+def _build_user_prompt(sections: list[NoteSection], excerpts: str) -> str:
+    prompt = "\n\n".join(f"## {s.title}\n{s.text}" for s in sections)
+    if excerpts:
+        prompt += "\n\n## Transcript excerpts where imaging was discussed\n\n" + excerpts
+    return prompt.strip()
 
 
 # Words that say nothing about which study it is, left out of the searches.
@@ -170,21 +186,80 @@ def _resolve_code(order: ImagingRecommendation, client: LlmAnthropic) -> tuple[d
     return _unspecified(), True
 
 
-def _find_center(facility: str, zip_codes: list[str] | None) -> tuple[dict | None, bool]:
-    """The directory entry for a named facility, and whether the full name matched.
+# Words that most imaging center names share, so a search on one alone finds too many.
+_GENERIC_CENTER_WORDS = {
+    "and",
+    "at",
+    "center",
+    "centre",
+    "diagnostic",
+    "diagnostics",
+    "facility",
+    "imaging",
+    "of",
+    "radiology",
+    "tbd",
+    "the",
+}
+_MAX_CENTER_CANDIDATES = 20
 
-    Dictation garbles names ("Infusion Center TBT Radiology facility" for "Infusion
-    Center TBD Radiology"), so with no hit on the full name this drops words from the
-    end and searches again, down to the first two words. A single word is too loose
-    to pick a facility by.
+_CENTER_PICK_SYSTEM_PROMPT = (
+    "You match an imaging facility the provider named to a directory. The name comes from "
+    "dictation, so words can be misheard, in a different order, or padded with words like "
+    "'facility'. Given the name as said and a numbered list of directory entries, answer with "
+    "the number of the entry that is the same facility. Answer 0 if none is. Never pick a "
+    "different facility only because it shares generic words like 'radiology' or 'TBD'."
+)
+
+
+def _center_candidates(facility: str, zip_codes: list[str] | None) -> list[dict]:
+    """Directory entries for the full name, or else for each distinctive word of it.
+
+    The directory needs every word of a search in the entry, so a misheard or extra word
+    finds nothing on the full name. Each distinctive word alone still finds the center.
     """
-    words = facility.split()
-    shortest = min(2, len(words))
-    for count in range(len(words), shortest - 1, -1):
-        found = search_imaging_centers(" ".join(words[:count]), zip_codes)
-        if found:
-            return found[0], count == len(words)
-    return None, False
+    found = search_imaging_centers(facility, zip_codes)
+    if not found:
+        words = [w for w in re.findall(r"\w+", facility.lower()) if len(w) > 2 and w not in _GENERIC_CENTER_WORDS]
+        for word in dict.fromkeys(words):
+            found.extend(search_imaging_centers(word, zip_codes))
+    unique: list[dict] = []
+    for center in found:
+        if center["name"] not in [c["name"] for c in unique]:
+            unique.append(center)
+    return unique[:_MAX_CENTER_CANDIDATES]
+
+
+def _find_center(facility: str, zip_codes: list[str] | None, client: LlmAnthropic) -> dict | None:
+    """Have the model choose the directory entry that is the facility named; None if none is."""
+    candidates = _center_candidates(facility, zip_codes)
+    if not candidates:
+        return None
+    listing = "\n".join(f"{i}. {c['name']}" for i, c in enumerate(candidates, start=1))
+    client.reset_prompts()
+    client.set_system_prompt([_CENTER_PICK_SYSTEM_PROMPT])
+    client.set_user_prompt([f"Facility as said: {facility}\n\nDirectory entries:\n{listing}"])
+    client.set_schema(ImagingCenterChoice)
+    try:
+        response = client.request()
+        if response.code != HTTPStatus.OK:
+            log.info(f"LLM returned {response.code} for imaging center choice")
+            return None
+        choice: int = ImagingCenterChoice.model_validate(json.loads(response.response)).choice
+    except Exception:
+        # Do not log the response: it is derived from the note and may contain PHI.
+        log.exception("Imaging center choice failed")
+        return None
+    if 1 <= choice <= len(candidates):
+        return candidates[choice - 1]
+    return None
+
+
+def _said_in_full(facility: str, center: dict | None) -> bool:
+    """True when every word said is in the center's name, so the comment adds nothing."""
+    if not center:
+        return False
+    return set(re.findall(r"\w+", facility.lower())) <= set(re.findall(r"\w+", center["name"].lower()))
 
 
 class ImagingRecommender(BaseRecommender):
@@ -196,12 +271,14 @@ class ImagingRecommender(BaseRecommender):
         self, note: ClinicalNote, client: LlmAnthropic, transcript: Transcript | None = None
     ) -> list[CommandProposal]:
         sections = [s for s in note.sections if s.key.lower() in _RELEVANT_KEYS and s.text.strip()]
-        if not sections:
+        # Only the parts of the visit where imaging came up, not the whole transcript.
+        excerpts = collect_windows(transcript, _IMAGING_PATTERN)
+        if not sections and not excerpts:
             return []
 
         client.reset_prompts()
         client.set_system_prompt([_SYSTEM_PROMPT])
-        client.set_user_prompt([_build_user_prompt(sections)])
+        client.set_user_prompt([_build_user_prompt(sections, excerpts)])
         client.set_schema(ImagingRecommendationList)
 
         try:
@@ -235,7 +312,7 @@ class ImagingRecommender(BaseRecommender):
             # of finding nothing. The card then shows the study, not the placeholder.
             code, unspecified = _resolve_code(order, client)
             facility = (order.facility or "").strip()
-            center, exact = _find_center(facility, self.zip_codes) if facility else (None, False)
+            center = _find_center(facility, self.zip_codes, client) if facility else None
             proposals.append(
                 CommandProposal(
                     command_type="imaging_order",
@@ -245,8 +322,12 @@ class ImagingRecommender(BaseRecommender):
                         "image_display": code["display"] if code else None,
                         "additional_details": study,
                         # The facility as said is kept for the provider when it isn't in the
-                        # directory, or only part of the name matched, so they can check it.
-                        "comment": f"Requested facility: {facility}" if facility and not exact else None,
+                        # directory, or the name picked differs from it, so they can check it.
+                        "comment": (
+                            f"Requested facility: {facility}"
+                            if facility and not _said_in_full(facility, center)
+                            else None
+                        ),
                         "priority": "Urgent" if order.urgent else "Routine",
                         "service_provider": center["data"] if center else None,
                         "service_provider_name": center["name"] if center else None,
