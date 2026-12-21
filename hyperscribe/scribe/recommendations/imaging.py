@@ -11,7 +11,11 @@ from canvas_sdk.clients.llms.libraries import LlmAnthropic
 from hyperscribe.scribe.backend.models import ClinicalNote, CommandProposal, NoteSection, Transcript
 from hyperscribe.scribe.contacts import search_imaging_centers, search_imaging_codes
 from hyperscribe.scribe.recommendations.base import BaseRecommender
-from hyperscribe.scribe.recommendations.schemas import ImagingRecommendation, ImagingRecommendationList
+from hyperscribe.scribe.recommendations.schemas import (
+    ImagingCodeChoice,
+    ImagingRecommendation,
+    ImagingRecommendationList,
+)
 
 _RELEVANT_KEYS = {"assessment_and_plan", "plan", "history_of_present_illness"}
 
@@ -32,8 +36,7 @@ def _build_user_prompt(sections: list[NoteSection]) -> str:
     return "\n\n".join(f"## {s.title}\n{s.text}" for s in sections)
 
 
-# Words that say nothing about which study it is. Digits are kept: "2 views" should
-# prefer "1 or 2 views" over "3 views".
+# Words that say nothing about which study it is, left out of the searches.
 _STOPWORDS = {
     "a",
     "an",
@@ -55,8 +58,7 @@ _STOPWORDS = {
     "imaging",
     "exam",
 }
-_MAX_SEARCHES = 8
-_MIN_SCORE = 2
+_MAX_SEARCHES = 10
 
 
 def _tokens(text: str) -> list[str]:
@@ -92,26 +94,97 @@ def _queries(order: ImagingRecommendation) -> list[str]:
     return unique[:_MAX_SEARCHES]
 
 
-def _resolve_code(order: ImagingRecommendation) -> dict[str, str] | None:
-    """Best catalog match for the study; None when nothing matches well enough.
+_MAX_CANDIDATES = 30
+# The catalog's placeholder for a study it doesn't list. Providers already pick it by
+# hand for such studies, with the study written in the order details.
+_UNSPECIFIED_QUERY = "unspecified imaging study"
 
-    Collects results from several searches and keeps the one sharing the most words
-    with the study as described (e.g. "xray", "knee", "2"). A match on a single word,
-    like "knee" alone, is not enough: an MRI is not the X-ray that was asked for.
-    """
-    wanted = set(_significant(order.study))
-    best: dict[str, str] | None = None
-    best_score = 0
+_PICK_SYSTEM_PROMPT = (
+    "You match an imaging order to a catalog. Given the study the provider ordered and "
+    "a numbered list of catalog entries, answer with the number of the entry that orders "
+    "the same study: same modality, same body part or region, and views or contrast that "
+    "fit what was ordered. Catalog wording differs from clinical wording (KUB is an "
+    "abdomen X-ray; a kidney or KUB ultrasound is retroperitoneal; an arm or leg is an "
+    "extremity). Answer 0 if no entry is the same study. Never pick a different study "
+    "that only mentions the body part."
+)
+
+
+def _candidates(order: ImagingRecommendation) -> list[dict[str, str]]:
+    """Catalog entries found by any of the searches, without repeats, in search order."""
+    found: list[dict[str, str]] = []
     seen: set[str] = set()
     for query in _queries(order):
         for result in search_imaging_codes(query):
             if result["value"] in seen:
                 continue
             seen.add(result["value"])
-            score = len(wanted & set(_tokens(result["display"])))
-            if score > best_score:
-                best, best_score = result, score
-    return best if best_score >= _MIN_SCORE else None
+            found.append(result)
+    return found[:_MAX_CANDIDATES]
+
+
+def _pick(
+    order: ImagingRecommendation, candidates: list[dict[str, str]], client: LlmAnthropic
+) -> dict[str, str] | None:
+    """Have the model choose the candidate that is the same study; None when it finds none."""
+    if not candidates:
+        return None
+    listing = "\n".join(f"{i}. {c['display']}" for i, c in enumerate(candidates, start=1))
+    client.reset_prompts()
+    client.set_system_prompt([_PICK_SYSTEM_PROMPT])
+    client.set_user_prompt([f"Ordered study: {order.study}\n\nCatalog entries:\n{listing}"])
+    client.set_schema(ImagingCodeChoice)
+    try:
+        response = client.request()
+        if response.code != HTTPStatus.OK:
+            log.info(f"LLM returned {response.code} for imaging code choice")
+            return None
+        choice: int = ImagingCodeChoice.model_validate(json.loads(response.response)).choice
+    except Exception:
+        # Do not log the response: it is derived from the note and may contain PHI.
+        log.exception("Imaging code choice failed")
+        return None
+    if 1 <= choice <= len(candidates):
+        return candidates[choice - 1]
+    return None
+
+
+def _unspecified() -> dict[str, str] | None:
+    for result in search_imaging_codes(_UNSPECIFIED_QUERY):
+        if result["display"].lower().startswith(_UNSPECIFIED_QUERY):
+            return result
+    return None
+
+
+def _resolve_code(order: ImagingRecommendation, client: LlmAnthropic) -> tuple[dict[str, str] | None, bool]:
+    """The catalog entry for the study, and whether it is the unspecified fallback.
+
+    Searches gather candidates and the model picks the one that is the same study.
+    Word overlap alone is not enough: "kub" only finds studies done "with or w/o KUB",
+    such as a barium enema. With no match, the study is coded as the catalog's
+    unspecified imaging study, as providers do by hand; None if that is missing too.
+    """
+    chosen = _pick(order, _candidates(order), client)
+    if chosen:
+        return chosen, False
+    return _unspecified(), True
+
+
+def _find_center(facility: str, zip_codes: list[str] | None) -> tuple[dict | None, bool]:
+    """The directory entry for a named facility, and whether the full name matched.
+
+    Dictation garbles names ("Infusion Center TBT Radiology facility" for "Infusion
+    Center TBD Radiology"), so with no hit on the full name this drops words from the
+    end and searches again, down to the first two words. A single word is too loose
+    to pick a facility by.
+    """
+    words = facility.split()
+    shortest = min(2, len(words))
+    for count in range(len(words), shortest - 1, -1):
+        found = search_imaging_centers(" ".join(words[:count]), zip_codes)
+        if found:
+            return found[0], count == len(words)
+    return None, False
 
 
 class ImagingRecommender(BaseRecommender):
@@ -157,23 +230,23 @@ class ImagingRecommender(BaseRecommender):
             study = order.study.strip()
             if not study:
                 continue
-            # A study missing from the catalog is still queued, with no code and the
-            # study in the order details, so the provider sees it and picks a code
-            # (e.g. the unspecified imaging order) instead of finding nothing.
-            code = _resolve_code(order)
+            # A study missing from the catalog is still queued, as the unspecified imaging
+            # study with the study in the order details, so the provider sees it instead
+            # of finding nothing. The card then shows the study, not the placeholder.
+            code, unspecified = _resolve_code(order, client)
             facility = (order.facility or "").strip()
-            found = search_imaging_centers(facility, self.zip_codes) if facility else []
-            center = found[0] if found else None
+            center, exact = _find_center(facility, self.zip_codes) if facility else (None, False)
             proposals.append(
                 CommandProposal(
                     command_type="imaging_order",
-                    display=code["display"] if code else study,
+                    display=code["display"] if code and not unspecified else study,
                     data={
                         "image_code": code["value"] if code else None,
                         "image_display": code["display"] if code else None,
                         "additional_details": study,
-                        # A named facility that isn't in the directory is kept for the provider.
-                        "comment": f"Requested facility: {facility}" if facility and not center else None,
+                        # The facility as said is kept for the provider when it isn't in the
+                        # directory, or only part of the name matched, so they can check it.
+                        "comment": f"Requested facility: {facility}" if facility and not exact else None,
                         "priority": "Urgent" if order.urgent else "Routine",
                         "service_provider": center["data"] if center else None,
                         "service_provider_name": center["name"] if center else None,

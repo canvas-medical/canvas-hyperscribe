@@ -165,8 +165,9 @@ class ImagingRecommendation(BaseModelLlmJson):
     keywords: str = Field(
         description=(
             "Comma-separated search terms for the imaging catalog, most specific first (max 5). "
-            "Use the catalog's wording: the modality as one word (xray, CT, MRI) and the body "
-            "part, e.g. 'xray knee', 'knee'"
+            "Use the catalog's wording: the modality as one word (xray, CT, MRI, ultrasound) and "
+            "the body region the catalog uses, e.g. 'xray knee', 'abdomen' for a KUB X-ray, "
+            "'retroperitoneal' for a kidney or KUB ultrasound, 'extremity' for an arm or leg"
         ),
     )
     facility: str | None = Field(
@@ -180,6 +181,12 @@ class ImagingRecommendation(BaseModelLlmJson):
             "The condition or problem this study addresses, copied verbatim from the note's "
             "problem/assessment name; null if the note does not state one"
         ),
+    )
+
+
+class ImagingCodeChoice(BaseModelLlmJson):
+    choice: int = Field(
+        description="Number of the catalog entry that is the same study as the one ordered; 0 if none is",
     )
 
 
