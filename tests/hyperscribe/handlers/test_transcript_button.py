@@ -98,7 +98,6 @@ def test_visible(editable_note):
             editable_note.side_effect = [editable]
             event = Event(EventRequest(context=json.dumps({"note_id": 778, "user": {"id": staff_id}})))
             secrets = {
-                "AudioHost": "theAudioHost",
                 "KeyTextLLM": "theKeyTextLLM",
                 "VendorTextLLM": "theVendorTextLLM",
                 "KeyAudioLLM": "theKeyAudioLLM",
