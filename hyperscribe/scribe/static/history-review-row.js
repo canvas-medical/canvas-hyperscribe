@@ -32,9 +32,13 @@ export function HistoryReviewRow({ command, commandIndex, onEdit, readOnly, text
     }
   }, [editing]);
 
+  // Re-sync from the saved text only while closed, and only when that text changes. The
+  // parent builds a fresh command object on every render, so keying on it reset the
+  // drafts each time the card reported itself dirty, undoing every keystroke.
+  const savedTexts = JSON.stringify(sections.map(s => s.text || ''));
   useEffect(() => {
-    setDrafts(sections.map(s => s.text || ''));
-  }, [command.data]);
+    if (!editing) setDrafts(sections.map(s => s.text || ''));
+  }, [savedTexts, editing]);
 
   const handleSave = () => {
     const updated = sections.map((s, i) => ({ ...s, text: drafts[i] || '' }));
