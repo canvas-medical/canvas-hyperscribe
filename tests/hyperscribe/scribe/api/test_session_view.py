@@ -6,17 +6,15 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db.models import QuerySet
-
 from canvas_sdk.effects.simple_api import JSONResponse
 from canvas_sdk.handlers.simple_api import SimpleAPI, StaffSessionAuthMixin
+from django.db.models import QuerySet
 
-from hyperscribe.scribe.clients.nabla.client import NablaClient
 from hyperscribe.scribe.api.session_view import (
+    _PROGRESS_CACHE_KEY_PREFIX,
     NO_TRANSCRIPT_ERROR,
     SUMMARY_STEPS,
     ScribeSessionView,
-    _PROGRESS_CACHE_KEY_PREFIX,
     _match_conditions_to_sections,
     _note_provider_id,
 )
@@ -30,6 +28,7 @@ from hyperscribe.scribe.backend.models import (
     NoteSection,
     Observation,
 )
+from hyperscribe.scribe.clients.nabla.client import NablaClient
 
 # Disable automatic route resolution
 ScribeSessionView._ROUTES = {}
