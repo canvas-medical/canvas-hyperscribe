@@ -13,6 +13,8 @@ from canvas_sdk.handlers.simple_api import SimpleAPI, StaffSessionAuthMixin
 
 from hyperscribe.scribe.clients.nabla.client import NablaClient
 from hyperscribe.scribe.api.session_view import (
+    APPROVED_NOTE_CODE,
+    APPROVED_NOTE_ERROR,
     NO_TRANSCRIPT_ERROR,
     SUMMARY_STEPS,
     ScribeSessionView,
@@ -6287,12 +6289,17 @@ def test_generate_summary_missing_note_id(get_backend: MagicMock) -> None:
     assert "note_id" in json.loads(result[0].content)["error"]
 
 
+@patch("hyperscribe.scribe.api.session_view.ScribeSummary")
 @patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
 @patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.get_cache")
 @patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
 def test_generate_summary_no_transcript(
-    get_backend: MagicMock, mock_get_cache: MagicMock, mock_note: MagicMock, mock_transcript: MagicMock
+    get_backend: MagicMock,
+    mock_get_cache: MagicMock,
+    mock_note: MagicMock,
+    mock_transcript: MagicMock,
+    _mock_summary: MagicMock,
 ) -> None:
     mock_get_cache.return_value = _mock_cache()
     mock_note.objects.values_list.return_value.get.return_value = 99
@@ -6301,6 +6308,82 @@ def test_generate_summary_no_transcript(
 
     view = _helper_instance()
     view.request = SimpleNamespace(body=json.dumps({"note_id": "99"}))
+    result = view.post_generate_summary()
+
+    assert result[0].status_code == HTTPStatus.BAD_REQUEST
+    assert json.loads(result[0].content) == {"error": NO_TRANSCRIPT_ERROR, "retry": False}
+
+
+@patch("hyperscribe.scribe.api.session_view.ScribeSummary")
+@patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
+@patch("hyperscribe.scribe.api.session_view.Note")
+@patch("hyperscribe.scribe.api.session_view.get_cache")
+@patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
+def test_generate_summary_refuses_approved_note_without_clear_approval(
+    get_backend: MagicMock,
+    mock_get_cache: MagicMock,
+    mock_note: MagicMock,
+    mock_transcript: MagicMock,
+    mock_summary: MagicMock,
+) -> None:
+    """A screen that loaded before Approve can't clear the approval by generating."""
+    cache = _mock_cache()
+    mock_get_cache.return_value = cache
+    mock_note.objects.values_list.return_value.get.return_value = 99
+    mock_summary.objects.filter.return_value.values_list.return_value.first.return_value = True
+    backend = MagicMock()
+    get_backend.return_value = backend
+
+    view = _helper_instance()
+    view.request = SimpleNamespace(body=json.dumps({"note_id": "99"}))
+    result = view.post_generate_summary()
+
+    assert result[0].status_code == HTTPStatus.CONFLICT
+    assert json.loads(result[0].content) == {
+        "error": APPROVED_NOTE_ERROR,
+        "code": APPROVED_NOTE_CODE,
+        "retry": False,
+    }
+    mock_summary.objects.filter.assert_called_once_with(note_id=99)
+    mock_summary.objects.filter.return_value.values_list.assert_called_once_with("approved", flat=True)
+    # Refused before any work: no progress, no transcript read, no generation, no save.
+    assert cache._store == {}
+    mock_transcript.objects.filter.assert_not_called()
+    backend.generate_note.assert_not_called()
+    mock_summary.objects.update_or_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("stored_approved", "body_extra"),
+    [
+        pytest.param(True, {"clear_approval": True}, id="approved_and_cleared_on_purpose"),
+        pytest.param(False, {}, id="not_approved"),
+        pytest.param(None, {}, id="no_summary_yet"),
+    ],
+)
+@patch("hyperscribe.scribe.api.session_view.ScribeSummary")
+@patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
+@patch("hyperscribe.scribe.api.session_view.Note")
+@patch("hyperscribe.scribe.api.session_view.get_cache")
+@patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
+def test_generate_summary_goes_ahead_past_the_approval_check(
+    get_backend: MagicMock,
+    mock_get_cache: MagicMock,
+    mock_note: MagicMock,
+    mock_transcript: MagicMock,
+    mock_summary: MagicMock,
+    stored_approved: bool | None,
+    body_extra: dict[str, Any],
+) -> None:
+    """Past the check, the request reaches the transcript step (empty here, so it stops there)."""
+    mock_get_cache.return_value = _mock_cache()
+    mock_note.objects.values_list.return_value.get.return_value = 99
+    mock_summary.objects.filter.return_value.values_list.return_value.first.return_value = stored_approved
+    mock_transcript.objects.filter.return_value.values.return_value.first.return_value = None
+    get_backend.return_value = MagicMock()
+
+    view = _helper_instance()
+    view.request = SimpleNamespace(body=json.dumps({"note_id": "99", **body_extra}))
     result = view.post_generate_summary()
 
     assert result[0].status_code == HTTPStatus.BAD_REQUEST
@@ -6316,12 +6399,17 @@ def test_generate_summary_invalid_json() -> None:
     assert "Invalid JSON" in json.loads(result[0].content)["error"]
 
 
+@patch("hyperscribe.scribe.api.session_view.ScribeSummary")
 @patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
 @patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.get_cache")
 @patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
 def test_generate_summary_backend_error(
-    get_backend: MagicMock, mock_get_cache: MagicMock, mock_note: MagicMock, mock_transcript: MagicMock
+    get_backend: MagicMock,
+    mock_get_cache: MagicMock,
+    mock_note: MagicMock,
+    mock_transcript: MagicMock,
+    _mock_summary: MagicMock,
 ) -> None:
     cache = _mock_cache()
     mock_get_cache.return_value = cache
@@ -6344,12 +6432,17 @@ def test_generate_summary_backend_error(
     assert json.loads(result[0].content)["retry"] is True
 
 
+@patch("hyperscribe.scribe.api.session_view.ScribeSummary")
 @patch("hyperscribe.scribe.api.session_view.ScribeTranscript")
 @patch("hyperscribe.scribe.api.session_view.Note")
 @patch("hyperscribe.scribe.api.session_view.get_cache")
 @patch("hyperscribe.scribe.api.session_view.get_backend_from_secrets")
 def test_generate_summary_too_short_is_not_retryable(
-    get_backend: MagicMock, mock_get_cache: MagicMock, mock_note: MagicMock, mock_transcript: MagicMock
+    get_backend: MagicMock,
+    mock_get_cache: MagicMock,
+    mock_note: MagicMock,
+    mock_transcript: MagicMock,
+    _mock_summary: MagicMock,
 ) -> None:
     mock_get_cache.return_value = _mock_cache()
     mock_note.objects.values_list.return_value.get.return_value = 42

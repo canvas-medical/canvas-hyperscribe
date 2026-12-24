@@ -674,6 +674,13 @@ def _save_summary(note_id: str, payload: dict[str, Any]) -> None:
     ScribeSummary.objects.update_or_create(note_id=note_dbid, defaults=defaults)
 
 
+def _summary_is_approved(note_id: str) -> bool:
+    """True when the stored Scribe summary for the note is approved."""
+    note_dbid = Note.objects.values_list("dbid", flat=True).get(id=note_id)
+    approved = ScribeSummary.objects.filter(note_id=note_dbid).values_list("approved", flat=True).first()
+    return approved is True
+
+
 def _infer_mode_for_heal(note_dbid: int) -> str:
     """Pick the user's mode from explicit session artifacts. '' means no signal — don't heal.
 
@@ -1280,6 +1287,9 @@ NO_TRANSCRIPT_ERROR = (
     "No conversation was captured in this recording. You can resume recording, start again, or switch to manual."
 )
 
+APPROVED_NOTE_CODE = "approved_note"
+APPROVED_NOTE_ERROR = "This note is already approved. Generating again clears the approval."
+
 
 class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
     """Scribe session management API."""
@@ -1669,6 +1679,16 @@ class ScribeSessionView(StaffSessionAuthMixin, SimpleAPI):
             return [JSONResponse({"error": "note_id is required"}, status_code=HTTPStatus.BAD_REQUEST)]
         if denial := _authorize_edit(note_id, self.request):
             return [denial]
+        # Generating saves approved=False, so on an approved note it must be asked
+        # for on purpose. A screen opened before the approval can't know about it,
+        # so the stored value decides, not the screen's.
+        if not data.get("clear_approval") and _summary_is_approved(note_id):
+            return [
+                JSONResponse(
+                    {"error": APPROVED_NOTE_ERROR, "code": APPROVED_NOTE_CODE, "retry": False},
+                    status_code=HTTPStatus.CONFLICT,
+                )
+            ]
 
         total = len(SUMMARY_STEPS)
 

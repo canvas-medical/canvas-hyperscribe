@@ -17,6 +17,7 @@ import { unsavedEditsMessage, findOpenEditors, sectionTitleFor, scrollToEditor }
 import { deriveDiagnoseAccepted } from '/plugin-io/api/hyperscribe/scribe/static/utils/diagnose-accepted.js';
 import { assessableConditions } from '/plugin-io/api/hyperscribe/scribe/static/utils/assessable-conditions.js';
 import { fetchWithRetry } from '/plugin-io/api/hyperscribe/scribe/static/utils/fetch-retry.js';
+import { isApprovedNoteRefusal, clearApprovalRequested, CLEAR_APPROVAL_MESSAGE } from '/plugin-io/api/hyperscribe/scribe/static/utils/generate-guard.js';
 import { SaveStatusContext } from '/plugin-io/api/hyperscribe/scribe/static/utils/autosave.js';
 import { phrasesStore, expandPhrases, withFillIns } from '/plugin-io/api/hyperscribe/scribe/static/utils/dot-phrases.js';
 import { installPhrasePopup } from '/plugin-io/api/hyperscribe/scribe/static/phrase-popup.js';
@@ -645,6 +646,8 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
   const [progress, setProgress] = useState({ step: -1, total: 0, label: '' });
   // False after an empty or too-short recording: Generate Summary would only fail again.
   const [generateRetryable, setGenerateRetryable] = useState(true);
+  // True while Generate waits for the provider to agree to clear the note's approval.
+  const [askClearApproval, setAskClearApproval] = useState(false);
   const [verificationResult, setVerificationResult] = useState(null);
   // Run-once latch for the load-time auto-verify below. It used to lean on
   // `verificationResult` being non-null, but that only worked because a clean
@@ -1542,11 +1545,21 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     return () => { cancelled = true; };
   }, [approved, noteId, commands, recommendations]);
 
-  const handleGenerate = useCallback(async () => {
-    logEvent('GENERATE_START');
+  const handleGenerate = useCallback(async (opts) => {
+    const clearApproval = clearApprovalRequested(opts);
+    setAskClearApproval(false);
+    if (approved && !clearApproval) {
+      setAskClearApproval(true);
+      logEvent('GENERATE_ASK_CLEAR_APPROVAL', { source: 'screen' });
+      return;
+    }
+    logEvent('GENERATE_START', clearApproval ? { clearApproval: true } : undefined);
     setGenerating(true);
     setError(null);
     setGenerateRetryable(true);
+    // Set when the server refuses because the note is approved. The questionnaire
+    // fill below is already on its way by then, and its answers must not land.
+    let refused = false;
 
     // Fired alongside generation rather than awaited before or after it. The note is
     // never held up by a questionnaire, and both read the same finalized transcript.
@@ -1563,6 +1576,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       })
         .then(r => r.json())
         .then(json => {
+          if (refused) return;
           // Every result is kept, not just the ones with answers. A questionnaire the
           // transcript did not cover is a real outcome, and dropping it here left the
           // card unable to tell an auto-fill that abstained from one that never ran.
@@ -1606,6 +1620,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
           template_ros_sections: selectedTemplate?.ros_sections || null,
           template_pe_sections: selectedTemplate?.pe_sections || null,
           template_mse_sections: selectedTemplate?.mse_sections || null,
+          clear_approval: clearApproval,
           patient_context: {
             name: patientName || '',
             birth_date: patientBirthDate || '',
@@ -1614,7 +1629,12 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         }),
       }, { onRetry: (attempt, err) => logEvent('GENERATE_RETRY', { attempt, error: err.message }) });
       const data = await res.json();
-      if (data.error) {
+      if (isApprovedNoteRefusal(res.status, data)) {
+        // Approved on another screen after this one loaded. Ask before going on.
+        refused = true;
+        setAskClearApproval(true);
+        logEvent('GENERATE_ASK_CLEAR_APPROVAL', { source: 'server' });
+      } else if (data.error) {
         setError(data.error);
         setGenerateRetryable(data.retry !== false);
         logEvent('GENERATE_ERROR', { error: data.error });
@@ -1625,6 +1645,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
         // transcript it finished in ~38s while generation was still running, so reading
         // the closure's `commands` here overwrote every drafted answer seconds after it
         // landed. Nothing errored, which is why it looked like the fill had never run.
+        if (clearApproval) setApproved(false);
         let newCommands = [];
         setCommands(prev => {
           newCommands = mergeGeneratedCommands(prev, data.commands);
@@ -1652,7 +1673,7 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
     } finally {
       setGenerating(false);
     }
-  }, [noteId, selectedTemplate, mode]);
+  }, [noteId, selectedTemplate, mode, approved]);
 
   // Fetch assignees for task assignment (independent, small).
   useEffect(() => {
@@ -3974,8 +3995,11 @@ export function Scribe({ noteId, patientId, staffId, staffName, providerName, pr
       `}
       ${authorEditable && !noteData && !generating && recording.finalized && mode === 'ai' && html`
         <div class="summary-generate-banner">
-          <p class="summary-banner-description">Recording complete. Generate a structured summary from your transcript.</p>
-          ${(!error || generateRetryable) && html`
+          <p class="summary-banner-description">${askClearApproval ? CLEAR_APPROVAL_MESSAGE : 'Recording complete. Generate a structured summary from your transcript.'}</p>
+          ${askClearApproval ? html`
+            <button class="generate-btn" data-action="generate-clear-approval" onClick=${() => handleGenerate({ clearApproval: true })} disabled=${!canEdit}>Generate anyway</button>
+            <button class="start-manual-btn" data-action="generate-keep-approval" onClick=${() => setAskClearApproval(false)}>Keep approval</button>
+          ` : (!error || generateRetryable) && html`
             <button class="generate-btn" data-action="generate-summary" onClick=${handleGenerate} disabled=${!canEdit}>Generate Summary</button>
           `}
           ${error && !generateRetryable && html`
