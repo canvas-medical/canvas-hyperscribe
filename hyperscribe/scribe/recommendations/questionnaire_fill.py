@@ -90,7 +90,13 @@ interpretable together with the provider's question, so include both turns as ev
 BY QUESTION TYPE:
 - single choice: set selectedOptionDbid to exactly one option's dbid, or null.
 - multiple choice: set selectedOptionDbids to the dbids of every option the respondent affirmed (may be empty).
-- free text: set value to a grounded verbatim span, or null.
+- free text: set value to the shortest answer that fully answers this question, as a clinician would chart it in \
+a form field, or null. Answer only what the question asks and leave out context, history and dates it does not ask \
+for. Use a few words when they are enough: a name is just the name ("Jane Smith"), a duration is just the amount \
+("45 minutes"), a condition is just the condition ("Type 2 diabetes"). Use a sentence only when the question needs \
+one. Sentence case, the third person, no quotation marks, no trailing period on a short phrase. Drop fillers, \
+false starts, hedges and repetition, and add nothing the transcript does not say. The verbatim words go in \
+evidence, never in value.
 - integer: set value to the whole number the respondent stated, as a string, or null.
 
 Return one item per question you answer or that is explicitly denied. Omit questions the transcript does not address."""

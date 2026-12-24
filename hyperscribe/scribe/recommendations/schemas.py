@@ -332,7 +332,7 @@ class QuestionnaireItemFill(BaseModelLlmJson):
         default_factory=list, description="Multiple choice: dbids of every option the respondent affirmed"
     )
     value: str | None = Field(
-        default=None, description="Free-text span, or the stated integer as a string; null otherwise"
+        default=None, description="Free-text statement, or the stated integer as a string; null otherwise"
     )
     evidence: list[EvidenceTurn] = Field(
         default_factory=list, description="Transcript turn(s) supporting the answer; required unless not_assessed"
